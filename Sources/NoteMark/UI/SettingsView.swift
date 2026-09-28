@@ -1,0 +1,320 @@
+import AppKit
+import SwiftUI
+
+struct SettingsView: View {
+    @ObservedObject var model: AppModel
+
+    private enum Tab: Hashable {
+        case general, markdown, advanced, about
+    }
+
+    @State private var selectedTab: Tab = .general
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            generalTab
+                .tabItem { Label(tr("tab.general"), systemImage: "gearshape") }
+                .tag(Tab.general)
+            markdownTab
+                .tabItem { Label(tr("tab.markdown"), systemImage: "number") }
+                .tag(Tab.markdown)
+            advancedTab
+                .tabItem { Label(tr("tab.advanced"), systemImage: "slider.horizontal.3") }
+                .tag(Tab.advanced)
+            aboutTab
+                .tabItem { Label(tr("tab.about"), systemImage: "info.circle") }
+                .tag(Tab.about)
+        }
+        .frame(minWidth: 640, minHeight: 500)
+    }
+
+    private var generalTab: some View {
+        settingsScroll {
+            pageHeader(tr("section.general"), subtitle: tr("general.subtitle"))
+
+            card {
+                HStack(spacing: 16) {
+                    Image(systemName: "number.square.fill")
+                        .font(.system(size: 32, weight: .regular))
+                        .foregroundStyle(Color(red: 0.82, green: 0.59, blue: 0.16))
+                        .frame(width: 40)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(tr("general.enable"))
+                            .font(.system(size: 15, weight: .semibold))
+                        Text(tr("general.enable.help"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    Toggle(tr("general.enable"), isOn: Binding(
+                        get: { model.markdownEnabled },
+                        set: { _ in model.toggleMarkdown() }
+                    ))
+                    .labelsHidden()
+                }
+                .padding(18)
+            }
+
+            sectionHeading(tr("section.startup"), icon: "power")
+            card {
+                settingRow(tr("general.login"), subtitle: tr("general.login.help")) {
+                    Toggle(tr("general.login"), isOn: Binding(
+                        get: { model.launchAtLogin },
+                        set: { model.setLaunchAtLogin($0) }
+                    ))
+                    .labelsHidden()
+                }
+                rowDivider
+                settingRow(tr("general.silent"), subtitle: tr("general.silent.help")) {
+                    Toggle(tr("general.silent"), isOn: Binding(
+                        get: { model.silentLaunch },
+                        set: { model.setSilentLaunch($0) }
+                    ))
+                    .labelsHidden()
+                }
+            }
+            if model.loginItemNeedsApproval {
+                notice(tr("general.login.approval"), color: .orange)
+            }
+            if let error = model.loginItemError {
+                notice(error, color: .red)
+            }
+
+            sectionHeading(tr("general.language"), icon: "globe")
+            card {
+                settingRow(tr("general.language")) {
+                    Picker(tr("general.language"), selection: Binding(
+                        get: { model.language },
+                        set: { model.setLanguage($0) }
+                    )) {
+                        Text(tr("language.system")).tag(AppLanguage.system)
+                        Text("English").tag(AppLanguage.english)
+                        Text("简体中文").tag(AppLanguage.simplifiedChinese)
+                    }
+                    .labelsHidden()
+                    .frame(width: 165)
+                }
+            }
+
+            sectionHeading(tr("section.accessibility"), icon: "hand.raised")
+            card {
+                HStack(alignment: .top, spacing: 14) {
+                    Image(systemName: model.permissionGranted ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .font(.system(size: 23))
+                        .foregroundStyle(model.permissionGranted ? Color.green : Color.orange)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(tr(model.permissionGranted ? "access.connected" : "access.required"))
+                            .font(.system(size: 14, weight: .semibold))
+                        Text(tr(model.permissionGranted ? "access.connected.help" : "access.help"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        if !model.permissionGranted {
+                            Button(tr("access.open")) { model.requestPermission() }
+                                .controlSize(.small)
+                                .padding(.top, 2)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(18)
+            }
+        }
+    }
+
+    private var markdownTab: some View {
+        settingsScroll {
+            pageHeader(tr("section.markdown"), subtitle: tr("markdown.help"))
+            card {
+                ForEach(MarkdownTrigger.all.indices, id: \.self) { index in
+                    let trigger = MarkdownTrigger.all[index]
+                    if index > 0 { rowDivider }
+                    HStack(spacing: 14) {
+                        Text(String(trigger.literal.dropLast()))
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .frame(width: 56, height: 30)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                        Text(tr("format.\(trigger.command.rawValue)"))
+                            .font(.system(size: 13))
+                        Spacer()
+                        Toggle(tr("format.\(trigger.command.rawValue)"), isOn: Binding(
+                            get: { model.isEnabled(trigger.command) },
+                            set: { model.setEnabled(trigger.command, enabled: $0) }
+                        ))
+                        .labelsHidden()
+                        .disabled(!model.markdownEnabled)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+                }
+            }
+        }
+    }
+
+    private var advancedTab: some View {
+        settingsScroll {
+            pageHeader(tr("section.advanced"), subtitle: tr("advanced.subtitle"))
+            card {
+                settingRow(tr("advanced.debug"), subtitle: tr("advanced.debug.help")) {
+                    Toggle(tr("advanced.debug"), isOn: Binding(
+                        get: { model.debugEnabled },
+                        set: { _ in model.toggleDebug() }
+                    ))
+                    .labelsHidden()
+                }
+            }
+
+            if model.debugEnabled {
+                sectionHeading(tr("debug.lastAction"), icon: "waveform.path.ecg")
+                card {
+                    Text(model.lastAction)
+                        .font(.system(size: 12, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(18)
+                }
+
+                if let context = model.context ?? model.lastContext {
+                    sectionHeading(tr(model.context == nil ? "debug.lastSnapshot" : "debug.currentEditor"),
+                                   icon: "text.alignleft")
+                    card {
+                        VStack(alignment: .leading, spacing: 12) {
+                            debugLine(tr("debug.selection"),
+                                      "{\(context.selectedRange.location), \(context.selectedRange.length)}")
+                            debugLine(tr("debug.selectedText"), context.selectedText.debugDescription)
+                            debugLine(tr("debug.caretRect"),
+                                      context.selectionRect.map(String.init(describing:)) ?? tr("debug.unavailable"))
+                            debugLine(tr("debug.currentLine"), context.currentLine.debugDescription)
+                            Divider()
+                            Text(context.value)
+                                .font(.system(size: 12, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
+                                .background(Color.primary.opacity(0.05),
+                                            in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .padding(18)
+                    }
+                } else {
+                    Text(tr("debug.empty"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var aboutTab: some View {
+        VStack(spacing: 12) {
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 88, height: 88)
+                .padding(.bottom, 8)
+            Text("NoteMark")
+                .font(.system(size: 30, weight: .bold, design: .rounded))
+            Text(tr("about.version"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(tr("about.description"))
+                .font(.system(size: 14))
+                .multilineTextAlignment(.center)
+                .padding(.top, 10)
+            Text(tr("about.local"))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .padding(32)
+    }
+
+    private var rowDivider: some View {
+        Divider().padding(.leading, 18)
+    }
+
+    private func tr(_ key: String) -> String {
+        L10n.tr(key, language: model.language)
+    }
+
+    private func pageHeader(_ title: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 25, weight: .bold))
+            Text(subtitle)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 2)
+    }
+
+    private func sectionHeading(_ title: String, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.top, 3)
+    }
+
+    private func settingRow<Control: View>(
+        _ title: String,
+        subtitle: String? = nil,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(size: 13, weight: .medium))
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 16)
+            control()
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+    }
+
+    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .controlBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: 13))
+            .overlay(RoundedRectangle(cornerRadius: 13)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+    }
+
+    private func notice(_ message: String, color: Color) -> some View {
+        Label(message, systemImage: "info.circle")
+            .font(.system(size: 12))
+            .foregroundStyle(color)
+    }
+
+    private func debugLine(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label)
+                .foregroundStyle(.secondary)
+                .frame(width: 115, alignment: .leading)
+            Text(value)
+                .textSelection(.enabled)
+        }
+        .font(.system(size: 12, design: .monospaced))
+    }
+
+    private func settingsScroll<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16, content: content)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 28)
+                .padding(.top, 22)
+                .padding(.bottom, 28)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
