@@ -10,6 +10,7 @@ enum FormattingCommand: String, CaseIterable, Hashable, Identifiable {
     case checklist
     case quote
     case monostyled
+    case divider
 
     var id: String { rawValue }
 
@@ -24,6 +25,7 @@ enum FormattingCommand: String, CaseIterable, Hashable, Identifiable {
         case .checklist: "Checklist"
         case .quote: "Block Quote"
         case .monostyled: "Monostyled"
+        case .divider: "Divider Line"
         }
     }
 
@@ -40,6 +42,7 @@ enum FormattingCommand: String, CaseIterable, Hashable, Identifiable {
         case .checklist: return (0x25, commandShift)    // L
         case .quote: return (0x27, [.maskCommand])      // '
         case .monostyled: return (0x2E, commandShift)   // M
+        case .divider: return (0x25, [.maskCommand])     // L
         }
     }
 }

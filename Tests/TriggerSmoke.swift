@@ -21,9 +21,9 @@ enum TriggerSmoke {
         }
 
         var engine = MarkdownTriggerEngine()
-        let inline = makeContext("Hello [] ", caret: 9)
-        precondition(engine.observe(inline, enabledCommands: enabled) == nil)
-        precondition(engine.observe(inline, enabledCommands: enabled) == nil)
+        let inlineText = makeContext("Hello [] ", caret: 9)
+        precondition(engine.observe(inlineText, enabledCommands: enabled) == nil)
+        precondition(engine.observe(inlineText, enabledCommands: enabled) == nil)
 
         let selected = makeContext("[] ", caret: 2, length: 1)
         precondition(engine.observe(selected, enabledCommands: enabled) == nil)
@@ -33,7 +33,74 @@ enum TriggerSmoke {
         precondition(engine.observe(checklist, enabledCommands: disabled) == nil)
         precondition(engine.observe(checklist, enabledCommands: disabled) == nil)
 
-        print("Passed: nine triggers, UTF-16, line start, selection, disabled command")
+        let dividerMarkers: Set<String> = ["--- ", "*** ", "___ "]
+        for marker in dividerMarkers {
+            let context = makeContext(marker, caret: (marker as NSString).length)
+            var disabledEngine = MarkdownTriggerEngine()
+            let others = dividerMarkers.subtracting([marker])
+            precondition(disabledEngine.observe(
+                context, enabledCommands: enabled, enabledDividerMarkers: others
+            ) == nil)
+            precondition(disabledEngine.observe(
+                context, enabledCommands: enabled, enabledDividerMarkers: others
+            ) == nil)
+            var enabledEngine = MarkdownTriggerEngine()
+            precondition(enabledEngine.observe(
+                context, enabledCommands: enabled, enabledDividerMarkers: [marker]
+            ) == nil)
+            precondition(enabledEngine.observe(
+                context, enabledCommands: enabled, enabledDividerMarkers: [marker]
+            )?.command == .divider)
+        }
+
+        let inlineStyles = Set(InlineStyle.allCases)
+        let examples: [(String, InlineStyle, String)] = [
+            ("**bold**", .bold, "bold"),
+            ("_italic_", .italic, "italic"),
+            ("~~strike~~", .strikethrough, "strike"),
+            ("==highlight==", .highlight, "highlight")
+        ]
+        for (markup, style, content) in examples {
+            let value = "你好😀 " + markup
+            let caret = (value as NSString).length
+            let context = makeContext(value, caret: caret)
+            let trigger = InlineMarkdownTrigger.match(
+                in: value, caret: caret, enabledStyles: inlineStyles
+            )
+            precondition(trigger?.style == style)
+            precondition(trigger?.content == content)
+            precondition((value as NSString).substring(with: trigger!.fullRange) == markup)
+            precondition((value as NSString).substring(with: trigger!.contentRange) == content)
+
+            var inlineEngine = InlineMarkdownEngine()
+            precondition(inlineEngine.observe(context, enabledStyles: inlineStyles) == nil)
+            precondition(inlineEngine.observe(context, enabledStyles: inlineStyles) == trigger)
+            inlineEngine.suppress(context, trigger: trigger!)
+            precondition(inlineEngine.observe(context, enabledStyles: inlineStyles) == nil)
+        }
+
+        func inline(_ value: String) -> InlineMarkdownTrigger? {
+            InlineMarkdownTrigger.match(in: value, caret: (value as NSString).length,
+                                        enabledStyles: inlineStyles)
+        }
+        precondition(inline("`code`") == nil)
+        precondition(InlineMarkdownTrigger.match(
+            in: "==highlight==", caret: 13,
+            enabledStyles: inlineStyles.subtracting([.highlight])
+        ) == nil)
+        precondition(inline("hello_world_") == nil)
+        precondition(inline("** bold**") == nil)
+        precondition(inline(#"\**bold**"#) == nil)
+        precondition(inline("**bold**") != nil)
+        precondition(InlineMarkdownTrigger.match(
+            in: "**bold**", caret: 8, enabledStyles: [.italic]
+        ) == nil)
+        var selectedInlineEngine = InlineMarkdownEngine()
+        precondition(selectedInlineEngine.observe(
+            makeContext("**bold**", caret: 6, length: 2), enabledStyles: inlineStyles
+        ) == nil)
+
+        print("Passed: nine paragraph triggers, three configurable dividers, four font styles, UTF-16 and suppression")
     }
 
     private static func makeContext(_ value: String, caret: Int, length: Int = 0) -> EditingContext {
@@ -44,6 +111,7 @@ enum TriggerSmoke {
             selectedRange: NSRange(location: caret, length: length),
             selectedText: "",
             elementRect: nil,
+            windowRect: nil,
             selectionRect: nil
         )
     }

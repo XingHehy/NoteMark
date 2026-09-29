@@ -1,4 +1,5 @@
 import ApplicationServices
+import AppKit
 import Foundation
 
 enum AXHelpers {
@@ -33,6 +34,20 @@ enum AXHelpers {
         return CGRect(origin: position, size: size)
     }
 
+    static func containingWindowRect(of element: AXUIElement) -> CGRect? {
+        var current = element
+        for _ in 0..<12 {
+            if let role = attribute(kAXRoleAttribute, of: current) as? String,
+               role == kAXWindowRole {
+                return rect(of: current)
+            }
+            guard let parent = attribute(kAXParentAttribute, of: current),
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            current = parent as! AXUIElement
+        }
+        return nil
+    }
+
     static func bounds(for range: NSRange, in element: AXUIElement) -> CGRect? {
         var cfRange = CFRange(location: range.location, length: range.length)
         guard let parameter = AXValueCreate(.cfRange, &cfRange) else { return nil }
@@ -43,5 +58,35 @@ enum AXHelpers {
         var bounds = CGRect.zero
         guard AXValueGetValue(result as! AXValue, .cgRect, &bounds) else { return nil }
         return bounds
+    }
+
+    static func setSelectedRange(_ range: NSRange, in element: AXUIElement) -> Bool {
+        var cfRange = CFRange(location: range.location, length: range.length)
+        guard let value = AXValueCreate(.cfRange, &cfRange) else { return false }
+        return AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString,
+                                            value) == .success
+    }
+
+    static func attributedString(for range: NSRange, in element: AXUIElement) -> NSAttributedString? {
+        var cfRange = CFRange(location: range.location, length: range.length)
+        guard let parameter = AXValueCreate(.cfRange, &cfRange) else { return nil }
+        var result: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(
+            element, kAXAttributedStringForRangeParameterizedAttribute as CFString,
+            parameter, &result
+        ) == .success else { return nil }
+        return result as? NSAttributedString
+    }
+
+    static func richText(for range: NSRange, in element: AXUIElement) -> NSAttributedString? {
+        if let attributed = attributedString(for: range, in: element) { return attributed }
+        var cfRange = CFRange(location: range.location, length: range.length)
+        guard let parameter = AXValueCreate(.cfRange, &cfRange) else { return nil }
+        var result: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(
+            element, kAXRTFForRangeParameterizedAttribute as CFString,
+            parameter, &result
+        ) == .success, let data = result as? Data else { return nil }
+        return NSAttributedString(rtf: data, documentAttributes: nil)
     }
 }

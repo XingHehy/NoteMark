@@ -1,6 +1,6 @@
 # NoteMark 本机签名设置
 
-目前这台 Mac 没有可用的代码签名身份。构建脚本因此采用临时签名；重新编译后，macOS 可能把 NoteMark 当作新应用，要求重新开启辅助功能权限。
+本机使用固定的 `NoteMark Local Development` 证书签名。构建脚本默认使用此名称；证书不可用时会失败，不会改用临时签名。
 
 ## 在钥匙串访问中创建本地证书
 
@@ -15,12 +15,12 @@
 security find-identity -v -p codesigning
 ```
 
-若输出包含 `NoteMark Local Development` 和 40 位十六进制 SHA-1 标识，进入项目目录构建：
+若输出包含 `NoteMark Local Development`，进入项目目录构建：
 
 ```sh
-NOTEMARK_CODESIGN_IDENTITY=<上面的40位标识> zsh scripts/build-app.sh
+NOTEMARK_CODESIGN_IDENTITY="NoteMark Local Development" zsh scripts/build-app.sh
 ```
 
-用实际标识替换尖括号中的内容，不要复制尖括号。构建后用 `codesign -dv --verbose=4 .build/NoteMark.app` 检查 `Signature` 不再是 `adhoc`。之后重启 NoteMark，并在系统设置中重新授予一次辅助功能权限。后续构建只要使用同一证书和同一路径，权限应能沿用。
+构建后用 `codesign -dv --verbose=4 .build/NoteMark.app` 检查 `Authority=NoteMark Local Development`。后续构建使用同一证书和同一路径，权限应能沿用。
 
-如果 `security find-identity` 仍显示 `0 valid identities found`，或系统仍要求每次重新授权，优先改用 Apple Development 证书。Apple [开发者证书说明](https://developer.apple.com/help/account/create-certificates/certificates-overview)列出其用途；Apple 开发者支持[确认过临时签名会导致权限重置](https://developer.apple.com/forums/thread/819406)。不要为了让自签名证书显示为有效而盲目设置“始终信任”；可以把上述检查结果发给我继续判断。
+受限的终端环境可能显示 `0 valid identities found`，此时以实际 `codesign` 结果为准。如果签名失败，检查钥匙串中的证书和私钥；也可改用 Apple Development 证书。Apple [开发者证书说明](https://developer.apple.com/help/account/create-certificates/certificates-overview)列出其用途；Apple 开发者支持[确认过临时签名会导致权限重置](https://developer.apple.com/forums/thread/819406)。不要为了让自签名证书显示为有效而盲目设置“始终信任”。

@@ -8,6 +8,7 @@ struct EditingContext {
     let selectedRange: NSRange
     let selectedText: String
     let elementRect: CGRect?
+    let windowRect: CGRect?
     let selectionRect: CGRect?
 
     var currentLine: String {

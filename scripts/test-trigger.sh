@@ -14,6 +14,8 @@ swiftc -sdk "${sdk}" -target arm64-apple-macos14.0 \
     Sources/NoteMark/Formatting/FormattingCommand.swift \
     Sources/NoteMark/Markdown/MarkdownTrigger.swift \
     Sources/NoteMark/Markdown/MarkdownTriggerEngine.swift \
+    Sources/NoteMark/Markdown/InlineMarkdownTrigger.swift \
+    Sources/NoteMark/Markdown/InlineMarkdownEngine.swift \
     Tests/TriggerSmoke.swift \
     -o .build/trigger-smoke
 .build/trigger-smoke

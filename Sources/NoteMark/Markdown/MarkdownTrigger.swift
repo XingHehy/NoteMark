@@ -2,7 +2,7 @@ struct MarkdownTrigger: Equatable, Identifiable {
     let literal: String
     let command: FormattingCommand
 
-    var id: String { command.id }
+    var id: String { literal }
 
     static let all: [MarkdownTrigger] = [
         .init(literal: "# ", command: .title),
@@ -13,6 +13,9 @@ struct MarkdownTrigger: Equatable, Identifiable {
         .init(literal: "1. ", command: .numberedList),
         .init(literal: "[] ", command: .checklist),
         .init(literal: "> ", command: .quote),
-        .init(literal: "``` ", command: .monostyled)
+        .init(literal: "``` ", command: .monostyled),
+        .init(literal: "--- ", command: .divider),
+        .init(literal: "*** ", command: .divider),
+        .init(literal: "___ ", command: .divider)
     ]
 }

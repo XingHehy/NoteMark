@@ -1,31 +1,112 @@
 import AppKit
 import SwiftUI
 
-struct SettingsView: View {
-    @ObservedObject var model: AppModel
+enum AppSettingsTab: CaseIterable, Hashable {
+    case general, markdown, selection, ai, advanced, about
 
-    private enum Tab: Hashable {
-        case general, markdown, advanced, about
+    var titleKey: String {
+        switch self {
+        case .general: "tab.general"
+        case .markdown: "tab.markdown"
+        case .selection: "selection.title"
+        case .ai: "tab.ai"
+        case .advanced: "tab.advanced"
+        case .about: "tab.about"
+        }
     }
 
-    @State private var selectedTab: Tab = .general
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .markdown: "number"
+        case .selection: "cursorarrow.and.square.on.square.dashed"
+        case .ai: "sparkles"
+        case .advanced: "slider.horizontal.3"
+        case .about: "info.circle"
+        }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let tabAccent = Color(red: 0.66, green: 0.43, blue: 0.08)
+
+    private var paragraphTriggers: [MarkdownTrigger] {
+        MarkdownTrigger.all.filter { $0.command != .divider }
+    }
+
+    private var dividerTriggers: [MarkdownTrigger] {
+        MarkdownTrigger.all.filter { $0.command == .divider }
+    }
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            generalTab
-                .tabItem { Label(tr("tab.general"), systemImage: "gearshape") }
-                .tag(Tab.general)
-            markdownTab
-                .tabItem { Label(tr("tab.markdown"), systemImage: "number") }
-                .tag(Tab.markdown)
-            advancedTab
-                .tabItem { Label(tr("tab.advanced"), systemImage: "slider.horizontal.3") }
-                .tag(Tab.advanced)
-            aboutTab
-                .tabItem { Label(tr("tab.about"), systemImage: "info.circle") }
-                .tag(Tab.about)
+        VStack(spacing: 0) {
+            tabBar
+            Divider()
+            ZStack {
+                tabPage(.general) { generalTab }
+                tabPage(.markdown) { markdownTab }
+                tabPage(.selection) { SelectionPaletteSettingsView(language: model.language) }
+                tabPage(.ai) {
+                    AISettingsView(language: model.language, isActive: model.settingsTab == .ai)
+                }
+                tabPage(.advanced) { advancedTab }
+                tabPage(.about) { aboutTab }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 640, minHeight: 500)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 5) {
+            ForEach(AppSettingsTab.allCases, id: \.self) { tab in
+                let selected = model.settingsTab == tab
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                        model.settingsTab = tab
+                    }
+                } label: {
+                    Label(tr(tab.titleKey), systemImage: tab.symbol)
+                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? tabAccent : Color.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .contentShape(RoundedRectangle(cornerRadius: 9))
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 9)
+                                    .fill(tabAccent.opacity(0.13))
+                                    .overlay(RoundedRectangle(cornerRadius: 9)
+                                        .strokeBorder(tabAccent.opacity(0.17)))
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(5)
+        .background(Color(nsColor: .controlBackgroundColor),
+                    in: RoundedRectangle(cornerRadius: 13))
+        .overlay(RoundedRectangle(cornerRadius: 13)
+            .strokeBorder(Color.primary.opacity(0.07)))
+        .padding(.horizontal, 28)
+        .padding(.top, 20)
+        .padding(.bottom, 18)
+    }
+
+    private func tabPage<Content: View>(
+        _ tab: AppSettingsTab,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let selected = model.settingsTab == tab
+        return content()
+            .opacity(selected ? 1 : 0)
+            .allowsHitTesting(selected)
+            .accessibilityHidden(!selected)
     }
 
     private var generalTab: some View {
@@ -120,15 +201,37 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(18)
             }
+
+            sectionHeading(tr("section.notesCommands"), icon: "command")
+            card {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text(tr("quickOpen.title"))
+                            .font(.system(size: 13, weight: .medium))
+                        Spacer()
+                        Text("⌘⇧O")
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    rowDivider
+                    Text(tr("slash.help"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Text("/ask     /search     /outline     /ai")
+                        .font(.system(size: 12, design: .monospaced))
+                }
+                .padding(18)
+            }
         }
     }
 
     private var markdownTab: some View {
         settingsScroll {
             pageHeader(tr("section.markdown"), subtitle: tr("markdown.help"))
+            sectionHeading(tr("section.block"), icon: "text.alignleft")
             card {
-                ForEach(MarkdownTrigger.all.indices, id: \.self) { index in
-                    let trigger = MarkdownTrigger.all[index]
+                ForEach(paragraphTriggers.indices, id: \.self) { index in
+                    let trigger = paragraphTriggers[index]
                     if index > 0 { rowDivider }
                     HStack(spacing: 14) {
                         Text(String(trigger.literal.dropLast()))
@@ -140,8 +243,8 @@ struct SettingsView: View {
                             .font(.system(size: 13))
                         Spacer()
                         Toggle(tr("format.\(trigger.command.rawValue)"), isOn: Binding(
-                            get: { model.isEnabled(trigger.command) },
-                            set: { model.setEnabled(trigger.command, enabled: $0) }
+                            get: { model.isEnabled(trigger) },
+                            set: { model.setEnabled(trigger, enabled: $0) }
                         ))
                         .labelsHidden()
                         .disabled(!model.markdownEnabled)
@@ -150,12 +253,74 @@ struct SettingsView: View {
                     .padding(.vertical, 9)
                 }
             }
+
+            sectionHeading(tr("section.structure"), icon: "line.3.horizontal")
+            Text(tr("divider.help"))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            card {
+                ForEach(dividerTriggers.indices, id: \.self) { index in
+                    let trigger = dividerTriggers[index]
+                    if index > 0 { rowDivider }
+                    HStack(spacing: 14) {
+                        Text(String(trigger.literal.dropLast()))
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .frame(width: 56, height: 30)
+                            .background(Color.primary.opacity(0.06),
+                                        in: RoundedRectangle(cornerRadius: 6))
+                        Text(tr("format.divider"))
+                            .font(.system(size: 13))
+                        Spacer()
+                        Toggle(tr("format.divider"), isOn: Binding(
+                            get: { model.isEnabled(trigger) },
+                            set: { model.setEnabled(trigger, enabled: $0) }
+                        ))
+                        .labelsHidden()
+                        .disabled(!model.markdownEnabled)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+                }
+            }
+
+            sectionHeading(tr("section.inline"), icon: "textformat")
+            Text(tr("inline.help"))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            card {
+                ForEach(InlineStyle.allCases.indices, id: \.self) { index in
+                    let style = InlineStyle.allCases[index]
+                    if style != .highlight {
+                        if index > 0 { rowDivider }
+                        HStack(spacing: 14) {
+                            Text(style.example)
+                                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.primary)
+                                .frame(width: 130, height: 30)
+                                .background(Color.primary.opacity(0.06),
+                                            in: RoundedRectangle(cornerRadius: 6))
+                            Text(tr("inline.\(style.rawValue)"))
+                                .font(.system(size: 13))
+                            Spacer()
+                            Toggle(tr("inline.\(style.rawValue)"), isOn: Binding(
+                                get: { model.isEnabled(style) },
+                                set: { model.setEnabled(style, enabled: $0) }
+                            ))
+                            .labelsHidden()
+                            .disabled(!model.markdownEnabled)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 9)
+                    }
+                }
+            }
         }
     }
 
     private var advancedTab: some View {
         settingsScroll {
             pageHeader(tr("section.advanced"), subtitle: tr("advanced.subtitle"))
+            AIGlobalNetworkSettingsView(language: model.language)
             card {
                 settingRow(tr("advanced.debug"), subtitle: tr("advanced.debug.help")) {
                     Toggle(tr("advanced.debug"), isOn: Binding(

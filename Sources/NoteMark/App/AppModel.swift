@@ -25,18 +25,32 @@ final class AppModel: ObservableObject {
         (UserDefaults.standard.stringArray(forKey: "disabledCommands") ?? [])
             .compactMap(FormattingCommand.init(rawValue:))
     )
+    @Published private(set) var disabledDividerMarkers = Set(
+        UserDefaults.standard.stringArray(forKey: "disabledDividerMarkers") ?? []
+    )
+    @Published private(set) var disabledInlineStyles = Set(
+        (UserDefaults.standard.stringArray(forKey: "disabledInlineStyles") ?? [])
+            .compactMap(InlineStyle.init(rawValue:))
+    ).union([.highlight])
     @Published private(set) var lastAction = "Waiting for a Markdown trigger"
+    @Published var settingsTab: AppSettingsTab = .general
 
     private let monitor = NotesContextMonitor()
     private var triggerEngine = MarkdownTriggerEngine()
+    private var inlineEngine = InlineMarkdownEngine()
+    private var slashEngine = SlashCommandEngine()
     private var processing = false
     private var timer: Timer?
     private var refreshCount = 0
     private var lastDebugLine = ""
     private var settingsWindow: NSWindow?
     private let settingsWindowDelegate = SettingsWindowDelegate()
+    private var overlay: NotesOverlayCoordinator?
+    private var quickOpenGlobalMonitor: Any?
+    private var quickOpenLocalMonitor: Any?
 
     private init() {
+        guard SingleInstanceGuard.shared.isPrimary else { return }
         refreshLoginItem()
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { [weak self] _ in
@@ -46,10 +60,35 @@ final class AppModel: ObservableObject {
     }
 
     func handleLaunch() {
+        overlay = NotesOverlayCoordinator(model: self)
+        installQuickOpenShortcut()
+        refresh()
         if !silentLaunch { showSettings(activate: false) }
     }
 
-    func showSettings(activate: Bool = true) {
+    private func installQuickOpenShortcut() {
+        quickOpenGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) {
+            [weak self] event in
+            guard Self.isQuickOpenShortcut(event) else { return }
+            Task { @MainActor in self?.overlay?.showQuickOpen() }
+        }
+        quickOpenLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
+            [weak self] event in
+            guard Self.isQuickOpenShortcut(event) else { return event }
+            Task { @MainActor in self?.overlay?.showQuickOpen() }
+            return nil
+        }
+    }
+
+    private nonisolated static func isQuickOpenShortcut(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection(
+            [.command, .shift, .option, .control]
+        )
+        return event.keyCode == 31 && modifiers == [.command, .shift]
+    }
+
+    func showSettings(activate: Bool = true, tab: AppSettingsTab? = nil) {
+        if let tab { settingsTab = tab }
         if settingsWindow == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 680, height: 540),
@@ -76,7 +115,9 @@ final class AppModel: ObservableObject {
     }
 
     func settingsDidClose() {
-        NSApplication.shared.setActivationPolicy(.accessory)
+        if overlay?.chatIsVisible != true {
+            NSApplication.shared.setActivationPolicy(.accessory)
+        }
     }
 
     func setLanguage(_ newLanguage: AppLanguage) {
@@ -121,6 +162,7 @@ final class AppModel: ObservableObject {
         markdownEnabled.toggle()
         UserDefaults.standard.set(markdownEnabled, forKey: "markdownEnabled")
         triggerEngine.reset()
+        inlineEngine.reset()
     }
 
     func toggleDebug() {
@@ -129,18 +171,47 @@ final class AppModel: ObservableObject {
         if !debugEnabled { lastContext = nil }
     }
 
-    func isEnabled(_ command: FormattingCommand) -> Bool {
-        !disabledCommands.contains(command)
+    func isEnabled(_ trigger: MarkdownTrigger) -> Bool {
+        trigger.command == .divider
+            ? !disabledDividerMarkers.contains(trigger.literal)
+            : !disabledCommands.contains(trigger.command)
     }
 
-    func setEnabled(_ command: FormattingCommand, enabled: Bool) {
-        if enabled {
-            disabledCommands.remove(command)
+    func setEnabled(_ trigger: MarkdownTrigger, enabled: Bool) {
+        if trigger.command == .divider {
+            if enabled {
+                disabledDividerMarkers.remove(trigger.literal)
+            } else {
+                disabledDividerMarkers.insert(trigger.literal)
+            }
+            UserDefaults.standard.set(disabledDividerMarkers.sorted(),
+                                      forKey: "disabledDividerMarkers")
         } else {
-            disabledCommands.insert(command)
+            if enabled {
+                disabledCommands.remove(trigger.command)
+            } else {
+                disabledCommands.insert(trigger.command)
+            }
+            UserDefaults.standard.set(disabledCommands.map(\.rawValue).sorted(),
+                                      forKey: "disabledCommands")
         }
-        UserDefaults.standard.set(disabledCommands.map(\.rawValue).sorted(), forKey: "disabledCommands")
         triggerEngine.reset()
+    }
+
+    func isEnabled(_ style: InlineStyle) -> Bool {
+        style != .highlight && !disabledInlineStyles.contains(style)
+    }
+
+    func setEnabled(_ style: InlineStyle, enabled: Bool) {
+        guard style != .highlight else { return }
+        if enabled {
+            disabledInlineStyles.remove(style)
+        } else {
+            disabledInlineStyles.insert(style)
+        }
+        UserDefaults.standard.set(disabledInlineStyles.map(\.rawValue).sorted(),
+                                  forKey: "disabledInlineStyles")
+        inlineEngine.reset()
     }
 
     func refresh() {
@@ -152,40 +223,99 @@ final class AppModel: ObservableObject {
         let granted = AccessibilityPermission.isGranted
         if permissionGranted != granted { permissionGranted = granted }
         guard permissionGranted else {
+            overlay?.hideFloatingPanels()
             if notesActive { notesActive = false }
             if context != nil { context = nil }
             triggerEngine.reset()
+            inlineEngine.reset()
+            slashEngine.reset()
             return
         }
 
         switch monitor.snapshot() {
         case .inactive:
+            overlay?.hideFloatingPanels()
             if notesActive { notesActive = false }
             if context != nil { context = nil }
             triggerEngine.reset()
+            inlineEngine.reset()
+            slashEngine.reset()
         case .notEditing:
+            overlay?.hideFloatingPanels()
             if !notesActive { notesActive = true }
             if context != nil { context = nil }
             triggerEngine.reset()
+            inlineEngine.reset()
+            slashEngine.reset()
         case .editing(let snapshot):
+            overlay?.update(context: snapshot)
             if !notesActive { notesActive = true }
             if context?.pid != snapshot.pid ||
                context?.value != snapshot.value ||
                context?.selectedRange != snapshot.selectedRange ||
+               context?.windowRect != snapshot.windowRect ||
                context?.selectionRect != snapshot.selectionRect {
                 context = snapshot
                 if debugEnabled { lastContext = snapshot }
             }
             let enabledCommands = Set(FormattingCommand.allCases).subtracting(disabledCommands)
-            if markdownEnabled && !processing,
-               let trigger = triggerEngine.observe(snapshot, enabledCommands: enabledCommands) {
+            let enabledDividerMarkers = Set(
+                MarkdownTrigger.all.filter { $0.command == .divider }.map(\.literal)
+            ).subtracting(disabledDividerMarkers)
+            let enabledInlineStyles = Set(InlineStyle.allCases).subtracting(disabledInlineStyles)
+            if !processing, let slash = slashEngine.observe(snapshot) {
                 processing = true
-                lastAction = "Converting \(trigger.literal.debugDescription) to \(trigger.command.label)…"
                 Task { @MainActor in
-                    let result = await FormattingCommandExecutor(monitor: monitor).perform(trigger, from: snapshot)
-                    lastAction = result
+                    let updated = await SlashCommandExecutor().remove(slash, from: snapshot)
                     processing = false
-                    triggerEngine.suppress(snapshot, trigger: trigger)
+                    if let updated {
+                        switch slash {
+                        case .ask:
+                            overlay?.showMiniAsk(context: snapshot, noteText: updated)
+                        case .search:
+                            overlay?.showQuickOpen()
+                        case .outline:
+                            if case .editing(let current) = monitor.snapshot() {
+                                overlay?.showOutlineFromSlash(context: current)
+                            }
+                        case .ai:
+                            if case .editing(let current) = monitor.snapshot() {
+                                overlay?.showChat(selection: nil, instruction: nil,
+                                                  context: current)
+                            }
+                        }
+                        lastAction = "Opened \(slash.rawValue)"
+                    } else {
+                        lastAction = "Could not remove \(slash.rawValue)"
+                    }
+                }
+            } else if markdownEnabled && !processing {
+                let paragraph = triggerEngine.observe(
+                    snapshot,
+                    enabledCommands: enabledCommands,
+                    enabledDividerMarkers: enabledDividerMarkers
+                )
+                let inline = inlineEngine.observe(snapshot, enabledStyles: enabledInlineStyles)
+                if let paragraph {
+                    processing = true
+                    lastAction = "Converting \(paragraph.literal.debugDescription) to \(paragraph.command.label)…"
+                    Task { @MainActor in
+                        let result = await FormattingCommandExecutor(monitor: monitor)
+                            .perform(paragraph, from: snapshot)
+                        lastAction = result
+                        processing = false
+                        triggerEngine.suppress(snapshot, trigger: paragraph)
+                    }
+                } else if let inline {
+                    processing = true
+                    lastAction = "Converting \(inline.style.example)…"
+                    Task { @MainActor in
+                        let result = await InlineFormattingExecutor(monitor: monitor)
+                            .perform(inline, from: snapshot)
+                        lastAction = result
+                        processing = false
+                        inlineEngine.suppress(snapshot, trigger: inline)
+                    }
                 }
             }
 #if DEBUG
@@ -198,6 +328,16 @@ final class AppModel: ObservableObject {
                 }
             }
 #endif
+        }
+    }
+
+    func openAIChat(selection: String? = nil, instruction: String? = nil) {
+        overlay?.showChat(selection: selection, instruction: instruction)
+    }
+
+    func chatDidClose() {
+        if settingsWindow?.isVisible != true && overlay?.chatIsVisible != true {
+            NSApplication.shared.setActivationPolicy(.accessory)
         }
     }
 }

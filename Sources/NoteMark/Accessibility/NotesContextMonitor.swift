@@ -37,6 +37,15 @@ struct NotesContextMonitor {
         }
 
         let selectedText = (value as NSString).substring(with: selectedRange)
+        let windowValue = AXHelpers.attribute(kAXWindowAttribute, of: focused)
+            ?? AXHelpers.attribute(kAXFocusedWindowAttribute, of: app)
+        let windowRect: CGRect?
+        if let windowValue, CFGetTypeID(windowValue) == AXUIElementGetTypeID() {
+            windowRect = AXHelpers.rect(of: windowValue as! AXUIElement)
+                ?? AXHelpers.containingWindowRect(of: focused)
+        } else {
+            windowRect = AXHelpers.containingWindowRect(of: focused)
+        }
         return .editing(EditingContext(
             pid: pid,
             element: focused,
@@ -44,6 +53,7 @@ struct NotesContextMonitor {
             selectedRange: selectedRange,
             selectedText: selectedText,
             elementRect: AXHelpers.rect(of: focused),
+            windowRect: windowRect,
             selectionRect: AXHelpers.bounds(for: selectedRange, in: focused)
         ))
     }

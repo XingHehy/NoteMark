@@ -5,10 +5,10 @@ struct MenuBarView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        Toggle(L10n.tr("menu.enable", language: model.language), isOn: Binding(
-            get: { model.markdownEnabled },
-            set: { _ in model.toggleMarkdown() }
-        ))
+        Button(L10n.tr(model.markdownEnabled ? "menu.disable" : "menu.enable",
+                       language: model.language)) {
+            model.toggleMarkdown()
+        }
 
         Button(L10n.tr("menu.settings", language: model.language)) { model.showSettings() }
 
