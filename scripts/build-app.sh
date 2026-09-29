@@ -21,6 +21,7 @@ cp Resources/Info.plist "${app}/Contents/Info.plist"
 cp -R Resources/en.lproj Resources/zh-Hans.lproj "${app}/Contents/Resources/"
 cp Assets/NoteMark.icns "${app}/Contents/Resources/NoteMark.icns"
 cp Assets/NoteMark-menu.png "${app}/Contents/Resources/NoteMark-menu.png"
+cp Assets/github-mark.svg "${app}/Contents/Resources/github-mark.svg"
 
 identity="${NOTEMARK_CODESIGN_IDENTITY:-NoteMark Local Development}"
 codesign --force --sign "${identity}" "${app}"

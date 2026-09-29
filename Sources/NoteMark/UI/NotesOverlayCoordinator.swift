@@ -154,7 +154,9 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
             selectionPanel?.orderOut(nil)
             return
         }
-        let size = NSSize(width: 352, height: 96)
+        let size = SelectionPaletteLayout.panelSize(
+            formatCount: configuration.formats.count, aiCount: configuration.ai.count
+        )
         let selectionChanged: Bool
         if let previous = lastSelectionContext {
             selectionChanged = !sameSelection(previous, context)
@@ -670,21 +672,21 @@ private struct NotesSelectionPalette: View {
     let ai: (SelectionPaletteAction) -> Void
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: SelectionPaletteLayout.spacing) {
             if !configuration.formats.isEmpty {
-                HStack(spacing: 5) {
+                HStack(spacing: SelectionPaletteLayout.spacing) {
                     ForEach(configuration.formats) { item in formatButton(item) }
                 }
             }
             if !configuration.ai.isEmpty {
-                HStack(spacing: 5) {
+                HStack(spacing: SelectionPaletteLayout.spacing) {
                     ForEach(configuration.ai) { item in aiButton(item) }
                 }
             }
         }
-        .padding(9)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
-        .overlay(RoundedRectangle(cornerRadius: 15)
+        .padding(SelectionPaletteLayout.padding)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12)
             .strokeBorder(Color.primary.opacity(0.1)))
         .shadow(color: .black.opacity(0.16), radius: 14, y: 6)
     }
@@ -702,12 +704,13 @@ private struct NotesSelectionPalette: View {
             format(action)
         } label: {
             Image(systemName: item.symbol)
-                .font(.system(size: 15, weight: .medium))
-                .frame(maxWidth: .infinity, minHeight: 31)
+                .font(.system(size: 14, weight: .medium))
+                .frame(maxWidth: .infinity,
+                       minHeight: SelectionPaletteLayout.buttonHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
         .help(tr(item.titleKey))
         .accessibilityLabel(tr(item.titleKey))
     }
@@ -717,14 +720,15 @@ private struct NotesSelectionPalette: View {
             ai(item)
         } label: {
             Text(tr(item.titleKey))
-                .font(.system(size: 12, weight: .medium))
-                .frame(maxWidth: .infinity, minHeight: 29)
+                .font(.system(size: 11, weight: .medium))
+                .frame(maxWidth: .infinity,
+                       minHeight: SelectionPaletteLayout.buttonHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .background(item == .ask ? Color.accentColor.opacity(0.18)
                     : Color.primary.opacity(0.05),
-                    in: RoundedRectangle(cornerRadius: 8))
+                    in: RoundedRectangle(cornerRadius: 7))
         .help(tr(item.titleKey))
     }
 
@@ -892,15 +896,21 @@ private struct NotesOutlinePanel: View {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(entries) { entry in
                             Button { select(entry) } label: {
-                                Text(entry.title)
-                                    .lineLimit(1)
-                                    .font(.system(size: 13, weight: entry.level == 1 ? .semibold : .regular))
-                                    .padding(.leading, CGFloat(entry.level - 1) * 14)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 8)
-                                    .padding(.horizontal, 8)
+                                HStack(spacing: 0) {
+                                    Text(entry.title)
+                                        .lineLimit(1)
+                                        .font(.system(size: 13, weight: entry.level == 1
+                                                      ? .semibold : .regular))
+                                        .padding(.leading, CGFloat(entry.level - 1) * 14)
+                                    Spacer(minLength: 0)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .padding(.horizontal, 8)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .frame(maxWidth: .infinity)
                             .background(Color.primary.opacity(0.04),
                                         in: RoundedRectangle(cornerRadius: 7))
                         }

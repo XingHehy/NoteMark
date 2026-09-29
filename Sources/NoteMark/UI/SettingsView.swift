@@ -29,6 +29,7 @@ enum AppSettingsTab: CaseIterable, Hashable {
 
 struct SettingsView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var updates = UpdateService.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let tabAccent = Color(red: 0.66, green: 0.43, blue: 0.08)
@@ -59,6 +60,9 @@ struct SettingsView: View {
         }
         .frame(minWidth: 640, minHeight: 500)
         .background(Color(nsColor: .windowBackgroundColor))
+        .sheet(isPresented: $model.showUpdateSheet) {
+            UpdateSheetView(updates: updates, language: model.language)
+        }
     }
 
     private var tabBar: some View {
@@ -381,7 +385,7 @@ struct SettingsView: View {
                 .padding(.bottom, 8)
             Text("NoteMark")
                 .font(.system(size: 30, weight: .bold, design: .rounded))
-            Text(tr("about.version"))
+            Text(String(format: tr("about.version"), updates.currentVersion))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
             Text(tr("about.description"))
@@ -392,10 +396,72 @@ struct SettingsView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .padding(.top, 4)
+            VStack(spacing: 8) {
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await updates.checkForUpdates() }
+                    } label: {
+                        if updates.isChecking {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label(tr("update.check"), systemImage: "arrow.clockwise")
+                        }
+                    }
+                    .disabled(updates.isChecking)
+                    if let release = updates.availableRelease {
+                        Button {
+                            model.showUpdatePage()
+                        } label: {
+                            Label(String(format: tr("update.available"), release.version),
+                                  systemImage: "arrow.down.circle.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+                if updates.hasChecked && !updates.isChecking {
+                    Text(tr(updates.lastCheckFailed ? "update.checkFailed" :
+                            updates.availableRelease == nil ? "update.upToDate" : "update.ready"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.top, 8)
+            HStack(spacing: 10) {
+                Link(destination: URL(string: "https://github.com/XingHehy/NoteMark")!) {
+                    HStack(spacing: 8) {
+                        githubMark
+                        Text("XingHehy/NoteMark")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(Color(nsColor: .controlBackgroundColor),
+                                in: RoundedRectangle(cornerRadius: 10))
+                    .contentShape(Rectangle())
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .buttonStyle(.plain)
+            .padding(.top, 20)
+            .frame(maxWidth: 530)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
         .padding(32)
+    }
+
+    private var githubMark: some View {
+        Group {
+            if let url = Bundle.main.url(forResource: "github-mark", withExtension: "svg"),
+               let image = NSImage(contentsOf: url) {
+                Image(nsImage: image)
+                    .resizable()
+                    .renderingMode(.template)
+            } else {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .resizable()
+            }
+        }
+        .frame(width: 14, height: 14)
     }
 
     private var rowDivider: some View {

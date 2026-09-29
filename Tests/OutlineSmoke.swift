@@ -53,6 +53,22 @@ enum OutlineSmoke {
                               range: NSRange(location: 0, length: listText.length))
         precondition(NotesDocumentActions.markdown(value: "Item", richText: listText)
             .hasPrefix("1. Item"))
+        let tasks = "✓\t审核psa_clip_v8\n◦\n普通项目"
+        let taskText = NSMutableAttributedString(string: tasks)
+        let taskStyle = NSMutableParagraphStyle()
+        taskStyle.textLists = [NSTextList(markerFormat: .disc, options: 0)]
+        taskText.addAttribute(.paragraphStyle, value: taskStyle,
+                              range: NSRange(location: 0, length: taskText.length))
+        let taskMarkdown = NotesDocumentActions.markdown(value: tasks, richText: taskText)
+        precondition(taskMarkdown == "- [x] 审核psa_clip_v8\n- [ ]\n- 普通项目")
+        let taskRTF = try! taskText.data(
+            from: NSRange(location: 0, length: taskText.length),
+            documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+        )
+        let restoredTasks = NSAttributedString(rtf: taskRTF, documentAttributes: nil)!
+        precondition(NotesDocumentActions.markdown(
+            value: restoredTasks.string, richText: restoredTasks
+        ).contains("- [x] 审核psa_clip_v8"))
         let pdfURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("notemark-outline-smoke.pdf")
         try! NotesDocumentActions.writePDF(restored, to: pdfURL)

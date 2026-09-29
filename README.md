@@ -1,56 +1,67 @@
 # NoteMark
 
-[更新日志](CHANGELOG.md)
+**让 Apple 备忘录支持 Markdown 快捷输入、快速搜索与 AI 辅助。**
 
-[Markdown 写法与支持状态](docs/MARKDOWN-SYNTAX.md)
+NoteMark 是 macOS 菜单栏应用，在 Apple 备忘录的原生编辑器中工作。它不创建另一套笔记库；笔记仍由 Apple 备忘录保存和同步。
 
-NoteMark is a macOS menu bar companion for Apple Notes. Type a Markdown marker followed by Space at the start of a line to apply Apple Notes' native formatting.
+> v0.1.0 · macOS 14 或更新版本 · 简体中文 / English
 
-| Marker | Apple Notes format |
+## 下载与安装
+
+从公开仓库 [XingHehy/NoteMark 的 Releases](https://github.com/XingHehy/NoteMark/releases) 下载 `NoteMark-v0.1.0-macOS.zip`，解压后将 `NoteMark.app` 移到“应用程序”文件夹。首次打开时，在 **系统设置 → 隐私与安全性 → 辅助功能** 中允许 NoteMark。使用快速搜索或从 AI 聊天打开备忘录时，macOS 还会请求控制 Apple 备忘录的“自动化”权限。
+
+**当前发布包使用本地自签名证书，未使用 Developer ID 签名或经过 Apple 公证。** 从 GitHub 下载后，macOS 可能阻止首次打开。确认文件来自本仓库后，可参考 [Apple 的“仍要打开”说明](https://support.apple.com/en-gb/102445)。希望避免使用此安装方式，也可以按下文从源码构建。未来的公开分发包应使用 Developer ID 签名并提交公证。[Apple 的分发说明](https://developer.apple.com/macos/distribution/)
+
+应用包和 zip 只作为 GitHub Release 附件，不放入 `NoteMark-APP/` 或公开仓库的 Git 历史。私有源码仓库使用 `zsh scripts/release.sh --prepare` 生成附件；公开仓库的中文 `README.md`、英文 `README-en.md`、`CHANGELOG.md` 与 `preview/` 截图准备好并推送后，运行 `zsh scripts/release.sh --publish` 创建 Release（需要安装并登录 GitHub CLI）。
+
+## 功能
+
+- **Markdown 快捷输入**：在行首输入标记并按空格，转换为 Apple 备忘录的原生标题、列表、核对清单、引用和分割线。输入成对的字体标记后转换加粗、斜体和删除线。
+- **选区浮层**：选中文字后使用原生格式操作，或对选区执行解释、改写、总结、问 AI。可在设置中调整按钮与顺序。
+- **快速打开**：按 **⌘⇧O** 搜索备忘录标题、文件夹及正文；在结果列表中使用方向键和回车选择。
+- **目录与导出**：编辑器右下角提供目录、AI 和更多操作。可复制或导出当前备忘录为 TXT、Markdown、PDF。
+- **AI 聊天**：配置多个 OpenAI 兼容提供商和模型，支持流式 Markdown 回复、聊天历史、图片和本地文件附件，以及使用 `@` 引用多篇备忘录。
+- **斜杠命令**：在备忘录新行输入 `/ask`、`/search`、`/outline` 或 `/ai`，分别打开简洁问答、快速搜索、目录或完整聊天。
+
+### 常用 Markdown 写法
+
+| 输入后按空格 | 转换结果 |
 | --- | --- |
-| `# ` | Title |
-| `## ` | Heading |
-| `### ` | Subheading |
-| `- ` | Dashed List |
-| `* ` | Bulleted List |
-| `1. ` | Numbered List |
-| `[] ` | Checklist |
-| `> ` | Block Quote |
-| <code>&#96;&#96;&#96;␠</code> | Monostyled |
-| `--- `, `*** `, `___ ` | Divider Line (each marker can be enabled separately) |
+| `#`、`##`、`###` | 标题、大标题、小标题 |
+| `-`、`*`、`1.` | 短划线、项目符号、编号列表 |
+| `[]` | 核对清单 |
+| `>` | 块引用 |
+| `---`、`***`、`___` | 分割线 |
+| 三个反引号 | 等宽段落 |
 
-Inline markers are converted when the closing marker is typed:
+`**文字**`、`_文字_`、`~~文字~~` 分别转换加粗、斜体、删除线。`==高亮==` 与行内反引号代码目前保留原样。各功能可以在设置中调整；完整说明见 [Markdown 写法与支持状态](docs/MARKDOWN-SYNTAX.md)。
 
-| Marker | Apple Notes format |
-| --- | --- |
-| `**bold**` | Bold |
-| `_italic_` | Italic |
-| `~~strike~~` | Strikethrough |
-| `==highlight==` | Temporarily disabled; remains literal |
+## 使用说明与数据
 
-Inline `` `code` `` stays literal. The Markdown tab lets you enable or disable each font style and each divider marker separately.
+NoteMark 只在当前聚焦的 Apple 备忘录编辑区执行格式转换。快速搜索通过 Apple 备忘录的脚本接口读取结果；应用不直接读取其私有数据库。目录和导出基于可访问性接口取得的内容，**导出不包含备忘录中的图片或其他附件**。
 
-## Build and run
+AI 功能需要你自行配置兼容 OpenAI Chat Completions 的 API 地址、模型和密钥。API Key 保存在 macOS 钥匙串；对话历史和发送过的文本保存在本机 Application Support，聊天附件副本也存放在本机。只有发送消息时，附带的文字、图片或文件内容才会发往选中的提供商。配置 HTTP 地址时，请自行确认该连接的安全性。
 
-Requires macOS 14 or later and Apple Command Line Tools with Swift 6.
+应用默认显示设置窗口；可在“通用”中开启登录时启动或静默启动。窗口关闭后保留菜单栏图标。菜单栏可开关 Markdown 转换、打开设置或退出应用。
+
+## 从源码构建
+
+需要 macOS 14+、Swift 6 和 Apple Command Line Tools。构建脚本默认使用本机的 `NoteMark Local Development` 签名身份：
 
 ```sh
-zsh scripts/build-app.sh
-open .build/NoteMark.app
+NOTEMARK_CODESIGN_IDENTITY="NoteMark Local Development" zsh scripts/build-app.sh
 ```
 
-By default, NoteMark opens Settings at launch without taking keyboard focus from the current app, including when launched at login. Its Dock icon appears while Settings or AI Chat is open and disappears when those windows close; the menu bar icon remains available. Enable **Launch Silently** to start without opening Settings. The menu bar menu contains an Enable Markdown Shortcuts button, Settings, a separator, and Quit. The button toggles conversion without a checkmark. Open **Settings…** and enable NoteMark in **Privacy & Security → Accessibility**. The Settings window has General, Markdown, AI, Advanced, and About tabs. General includes language (System Default, English, 简体中文), Launch at Login, and Launch Silently. The Markdown tab lets you enable or disable each trigger. Debugging lives in Advanced and is off by default; when enabled, it shows the latest editor snapshot and action result.
+应用生成于 `.build/NoteMark.app`。若没有这个本地证书，先阅读[签名设置](docs/SIGNING.md)。构建不会自动启动应用。
 
-When the Apple Notes editor is focused, NoteMark places an icon-only Outline and AI toolbar inside its lower-right corner. Outline reads native heading fonts through Accessibility, falls back to Markdown headings, and shows the first line when no headings are available. It jumps to the chosen line without reading the Notes database. Selecting text opens a two-row palette: native Notes formatting on the first row, and AI actions on the second. AI actions open a chat with the selection attached; they do not change the note automatically. The chat composer attaches the full current note by default using the editor's Accessibility text. You can remove its chip before sending, or add it again; the note is sent to the selected provider only when you send a message. Chat history is stored in a local Application Support file and can be reopened, continued, or deleted from the history button. Saved context includes sent note text, so delete conversations you no longer want stored. The pin button keeps the AI window above ordinary windows until turned off. The AI tab supports multiple OpenAI-compatible providers and models. Enter each provider's HTTP or HTTPS API base URL (such as `https://api.openai.com/v1`), display name, model ID, and API key. Keys and custom header JSON are stored in the macOS Keychain; model and provider metadata are stored in app preferences. The chat model picker shows each model name with its provider name below it. The client sends requests to the selected provider's `chat/completions` endpoint. HTTP sends the API key and request content without encryption.
+## 文档
 
-The toolbar's More menu copies the current note text or exports TXT, Markdown, or PDF. The save panel floats above other windows while NoteMark hides its other windows. Exports use text and formatting available through Accessibility; attachments are not included. Press **⌘⇧O** for Quick Open, which searches note titles, folder names, and text. Notes' built-in scripting interface supplies search results and opens the chosen note. macOS asks for Automation permission on first use; NoteMark does not request access to the private Notes database. In a new Notes line, type `/ask`, `/search`, `/outline`, or `/ai` to open the mini AI composer, Quick Open, the outline, or full chat. In either AI composer, type `@` to choose a note; repeat it to reference multiple notes in one message. The Selection Toolbar settings page previews the two rows and lets you add, remove, and reorder actions.
+- [更新日志](CHANGELOG.md)
+- [Markdown 写法与支持状态](docs/MARKDOWN-SYNTAX.md)
+- [签名设置](docs/SIGNING.md)
 
-AI settings include a global proxy switch and address, a 30-second default timeout, and retry count. Each provider can inherit the global proxy, use its own proxy, or force a direct connection; it can also override timeout and retry count. Timeout must be 1–600 seconds, and retries 0–10. When proxy use is enabled but its address is empty, NoteMark checks proxy environment variables and then macOS system proxy settings. If neither provides a proxy, the request stops with an error asking for an address. Explicit proxy URLs support HTTP, HTTPS, and SOCKS5; omit credentials from the URL. Force Direct bypasses the machine proxy with the system curl tool, passing credentials and request content over stdin instead of process arguments. Providers also have an editable system prompt with a restore button and extra request headers as JSON. **Get model list** calls `GET /models` and lets you add returned IDs. **Test connection** sends a small chat request using the provider's first configured model; it runs only when clicked. Network logs contain the request host/endpoint, model, proxy state, status code, duration, retry attempt, and transport error code; they do not contain API keys, authorization headers, request or response bodies, or proxy credentials.
+“关于”页的 GitHub 标记来自 [Primer Octicons](https://github.com/primer/octicons)，使用时遵循 [GitHub 品牌指引](https://brand.github.com/)。
 
-NoteMark uses a per-user lock to allow only one running copy, even when the app bundle exists in both Applications and Downloads. A second copy shows an alert, then exits after you dismiss it. Update or remove older bundles too: versions before build 10 cannot enforce this rule when they are launched after the new build.
+---
 
-`Assets/NoteMark-icon.svg` is the icon source. Every app build regenerates the PNG preview, `NoteMark.icns`, and a monochrome menu bar icon derived from the SVG.
-
-The app works only in the focused Apple Notes editor. It requires two stable snapshots about 40 ms apart before converting. Paragraph triggers are removed and followed by the corresponding native Notes shortcut. Inline markers are replaced with formatted text while preserving the clipboard. It does not read the Notes database. Debug builds print editor snapshots to the terminal on change; release builds do not print note content.
-
-The build script signs with `NoteMark Local Development` by default. To choose another identity, use `NOTEMARK_CODESIGN_IDENTITY="Certificate Name" zsh scripts/build-app.sh`. If the identity is unavailable, the build fails instead of silently replacing it with an ad hoc signature. See [local signing setup](docs/SIGNING.md).
+**English:** NoteMark is a macOS menu bar companion for Apple Notes. It adds Markdown typing shortcuts, quick search, outline and export tools, and optional AI chat with OpenAI-compatible providers. It requires macOS 14 or later. The current v0.1.0 build is locally self-signed and is not Apple notarized. See the sections above for installation, permissions, and data handling.

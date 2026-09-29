@@ -2,6 +2,12 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct AttachmentImagePreview: Identifiable {
+    let id = UUID()
+    let name: String
+    let image: NSImage
+}
+
 struct AIChatView: View {
     @ObservedObject var chat: AIChatModel
     @ObservedObject var providers = AIProviderStore.shared
@@ -19,6 +25,8 @@ struct AIChatView: View {
     @State private var showHistory = false
     @State private var showDeleteConfirmation = false
     @State private var deletionCandidate: UUID?
+    @State private var imagePreview: AttachmentImagePreview?
+    @State private var attachmentError: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,6 +53,29 @@ struct AIChatView: View {
             Button(tr("ai.chat.cancel"), role: .cancel) {
                 deletionCandidate = nil
             }
+        }
+        .alert(tr("ai.chat.attachmentOpenFailed"), isPresented: Binding(
+            get: { attachmentError != nil },
+            set: { if !$0 { attachmentError = nil } }
+        )) {
+            Button("OK") { attachmentError = nil }
+        } message: {
+            Text(attachmentError ?? "")
+        }
+        .sheet(item: $imagePreview) { preview in
+            VStack(spacing: 12) {
+                HStack {
+                    Text(preview.name).font(.headline).lineLimit(1)
+                    Spacer()
+                    Button(tr("ai.chat.closePreview")) { imagePreview = nil }
+                }
+                Image(nsImage: preview.image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .padding(20)
+            .frame(minWidth: 520, minHeight: 420)
         }
         .onChange(of: chat.draft) { _, draft in
             showMentions = NotesMention.query(in: draft) != nil
@@ -230,51 +261,9 @@ struct AIChatView: View {
     private var conversation: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 22) {
                     ForEach(chat.messages) { message in
-                        HStack(alignment: .top, spacing: 0) {
-                            if message.role == "user" { Spacer(minLength: 60) }
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(message.role == "user"
-                                     ? tr("ai.chat.you") : tr("ai.chat.assistant"))
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                                if let titles = message.noteTitles, !titles.isEmpty {
-                                    ForEach(titles.indices, id: \.self) { index in
-                                        Label(titles[index], systemImage: "note.text")
-                                            .font(.system(size: 11))
-                                            .lineLimit(1)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                } else if let noteTitle = message.noteTitle {
-                                    Label(noteTitle, systemImage: "note.text")
-                                        .font(.system(size: 11))
-                                        .lineLimit(1)
-                                        .foregroundStyle(.secondary)
-                                }
-                                ForEach(message.fileNames ?? [], id: \.self) { name in
-                                    Label(name, systemImage: "doc.text")
-                                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                                }
-                                ForEach(message.imageNames ?? [], id: \.self) { name in
-                                    Label(name, systemImage: "photo")
-                                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                                }
-                                if message.text.isEmpty && chat.isSending {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    MarkdownMessageView(source: message.text)
-                                }
-                            }
-                            .padding(15)
-                            .frame(maxWidth: 640, alignment: .leading)
-                            .background(message.role == "user"
-                                        ? Color.accentColor.opacity(0.11) : Color.white.opacity(0.62),
-                                        in: RoundedRectangle(cornerRadius: 18))
-                            .overlay(RoundedRectangle(cornerRadius: 18)
-                                .strokeBorder(Color.primary.opacity(0.07)))
-                            if message.role != "user" { Spacer(minLength: 60) }
-                        }
+                        messageRow(message)
                         .id(message.id)
                     }
                 }
@@ -295,6 +284,211 @@ struct AIChatView: View {
         }
     }
 
+    @ViewBuilder
+    private func messageRow(_ message: AIChatEntry) -> some View {
+        if message.role == "user" {
+            VStack(alignment: .trailing, spacing: 10) {
+                if let date = message.createdAt {
+                    Text(date, format: .dateTime.hour().minute())
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 3)
+                }
+                if hasAttachments(message) {
+                    attachmentGallery(message)
+                }
+                if message.attachmentOnly != true {
+                    Text(message.text)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11)
+                        .background(Color.accentColor,
+                                    in: RoundedRectangle(cornerRadius: 17))
+                        .frame(maxWidth: 490, alignment: .trailing)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        } else {
+            HStack(alignment: .top) {
+                if message.text.isEmpty && chat.isSending {
+                    typingIndicator
+                } else {
+                    MarkdownMessageView(source: message.text)
+                        .padding(16)
+                        .frame(maxWidth: 640, alignment: .leading)
+                        .background(.white.opacity(0.72),
+                                    in: RoundedRectangle(cornerRadius: 17))
+                        .overlay(RoundedRectangle(cornerRadius: 17)
+                            .strokeBorder(Color.primary.opacity(0.06)))
+                }
+                Spacer(minLength: 60)
+            }
+        }
+    }
+
+    private var typingIndicator: some View {
+        TimelineView(.animation(minimumInterval: 0.35)) { timeline in
+            let active = Int(timeline.date.timeIntervalSinceReferenceDate * 3) % 3
+            HStack(spacing: 6) {
+                ForEach(0..<3) { index in
+                    Circle()
+                        .fill(Color.secondary.opacity(index == active ? 0.8 : 0.3))
+                        .frame(width: 7, height: 7)
+                }
+            }
+            .padding(.horizontal, 17)
+            .padding(.vertical, 14)
+            .background(.white.opacity(0.72), in: RoundedRectangle(cornerRadius: 17))
+        }
+    }
+
+    private func hasAttachments(_ message: AIChatEntry) -> Bool {
+        !(message.noteReferences ?? []).isEmpty ||
+        !(message.fileReferences ?? []).isEmpty ||
+        !(message.imageReferences ?? []).isEmpty ||
+        !(message.noteTitles ?? []).isEmpty || message.noteTitle != nil ||
+        !(message.fileNames ?? []).isEmpty || !(message.imageNames ?? []).isEmpty
+    }
+
+    private func attachmentGallery(_ message: AIChatEntry) -> some View {
+        GeometryReader { geometry in
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: 9) {
+                    if let refs = message.noteReferences {
+                        ForEach(refs.indices, id: \.self) { index in
+                            let ref = refs[index]
+                            previewCard(title: ref.title, detail: ref.preview,
+                                        symbol: "note.text", enabled: true) {
+                                openNote(ref)
+                            }
+                            .help(noteHelp(ref.title, ref.preview))
+                        }
+                    } else if let titles = message.noteTitles, !titles.isEmpty {
+                        ForEach(titles.indices, id: \.self) { index in
+                            previewCard(title: titles[index], detail: "",
+                                        symbol: "note.text", enabled: false) {}
+                        }
+                    } else if let title = message.noteTitle {
+                        previewCard(title: title, detail: "", symbol: "note.text",
+                                    enabled: false) {}
+                    }
+                    if let refs = message.fileReferences {
+                        ForEach(refs.indices, id: \.self) { index in
+                            let ref = refs[index]
+                            previewCard(title: ref.name, detail: ref.preview,
+                                        symbol: "doc.text", enabled: true) {
+                                openFile(ref.archivedPath ?? ref.path)
+                            }
+                            .help(noteHelp(ref.path, ref.preview))
+                        }
+                    } else {
+                        ForEach((message.fileNames ?? []).indices, id: \.self) { index in
+                            previewCard(title: message.fileNames?[index] ?? "", detail: "",
+                                        symbol: "doc.text", enabled: false) {}
+                        }
+                    }
+                    imageCards(message)
+                }
+                .frame(minWidth: geometry.size.width, alignment: .trailing)
+                .padding(.vertical, 3)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .frame(height: 84)
+    }
+
+    @ViewBuilder
+    private func imageCards(_ message: AIChatEntry) -> some View {
+        if let refs = message.imageReferences {
+            ForEach(refs.indices, id: \.self) { index in
+                let ref = refs[index]
+                imagePreviewCard(name: ref.name, dataURL: ref.thumbnailDataURL) {
+                    openImage(ref)
+                }
+                .help(ref.path)
+            }
+        } else {
+            ForEach((message.imageNames ?? []).indices, id: \.self) { index in
+                let name = message.imageNames?[index] ?? ""
+                let dataURLs = chat.legacyImageDataURLs(for: message.id)
+                if dataURLs.indices.contains(index) {
+                    imagePreviewCard(name: name, dataURL: dataURLs[index]) {
+                        openImage(name: name, path: "", dataURL: dataURLs[index])
+                    }
+                } else {
+                    previewCard(title: name, detail: "", symbol: "photo",
+                                enabled: false) {}
+                }
+            }
+        }
+    }
+
+    private func previewCard(title: String, detail: String, symbol: String,
+                             enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15))
+                    .foregroundStyle(Color.accentColor)
+                Spacer(minLength: 0)
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .lineLimit(2)
+                if !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: 64, height: 64, alignment: .leading)
+            .padding(7)
+            .background(.white.opacity(0.85),
+                        in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color.primary.opacity(0.08)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+
+    private func imagePreviewCard(name: String, dataURL: String,
+                                  action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ZStack(alignment: .bottom) {
+                if let image = image(from: dataURL) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 78, height: 78)
+                        .clipped()
+                } else {
+                    Image(systemName: "photo")
+                        .frame(width: 78, height: 78)
+                }
+                Text(name)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 3)
+                    .background(.black.opacity(0.46))
+            }
+            .frame(width: 78, height: 78)
+            .background(.white.opacity(0.85))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color.primary.opacity(0.08)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 13) {
             if !chat.attachedNotes.isEmpty || !chat.attachedFiles.isEmpty ||
@@ -303,19 +497,20 @@ struct AIChatView: View {
                     HStack(spacing: 8) {
                         ForEach(chat.attachedNotes.indices, id: \.self) { index in
                             attachment(title: chat.attachedNotes[index].title,
-                                       symbol: "note.text") {
+                                       symbol: "note.text",
+                                       detail: noteHelp(chat.attachedNotes[index].title,
+                                                        chat.attachedNotes[index].content)) {
                                 chat.attachedNotes.remove(at: index)
                             }
                         }
                         ForEach(chat.attachedFiles) { file in
-                            attachment(title: file.name, symbol: "doc.text") {
+                            attachment(title: file.name, symbol: "doc.text",
+                                       detail: noteHelp(file.url.path, file.text)) {
                                 chat.attachedFiles.removeAll { $0.id == file.id }
                             }
                         }
                         ForEach(chat.attachedImages) { image in
-                            attachment(title: image.name, symbol: "photo") {
-                                chat.attachedImages.removeAll { $0.id == image.id }
-                            }
+                            pendingImage(image)
                         }
                         if chat.attachedSelection != nil {
                             attachment(title: tr("ai.chat.selection"),
@@ -411,26 +606,134 @@ struct AIChatView: View {
         .shadow(color: .black.opacity(0.05), radius: 18, y: 7)
     }
 
-    private func attachment(title: String, symbol: String,
+    private func attachment(title: String, symbol: String, detail: String = "",
                             remove: @escaping () -> Void) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: symbol).foregroundStyle(.secondary)
-            Text(title).lineLimit(1)
+        ZStack(alignment: .topTrailing) {
+            Image(systemName: symbol)
+                .font(.system(size: 18))
+                .foregroundStyle(.secondary)
+                .frame(width: 40, height: 40)
+                .background(.white.opacity(0.57),
+                            in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(Color.primary.opacity(0.06)))
             Button(action: remove) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
+                    .background(.regularMaterial, in: Circle())
             }
             .buttonStyle(.plain)
             .help(tr("ai.chat.removeAttachment"))
             .accessibilityLabel(tr("ai.chat.removeAttachment"))
+            .offset(x: 5, y: -5)
         }
-        .font(.system(size: 12, weight: .medium))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(.white.opacity(0.57), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.06)))
-        .frame(maxWidth: 240, alignment: .leading)
+        .padding(5)
+        .help(detail.isEmpty ? title : detail)
+        .accessibilityLabel(title)
+    }
+
+    private func pendingImage(_ image: AIImageAttachment) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Button {
+                openImage(name: image.name, path: image.url.path,
+                          dataURL: image.dataURL)
+            } label: {
+                thumbnail(image.thumbnailDataURL, size: 40)
+            }
+            .buttonStyle(.plain)
+            .help(image.url.path)
+            Button {
+                chat.attachedImages.removeAll { $0.id == image.id }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 16, height: 16)
+                    .background(.regularMaterial, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(tr("ai.chat.removeAttachment"))
+            .offset(x: 5, y: -5)
+        }
+        .padding(5)
+    }
+
+    private func thumbnail(_ dataURL: String, size: CGFloat) -> some View {
+        Group {
+            if let image = image(from: dataURL) {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "photo").resizable().scaledToFit()
+                    .padding(15).foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+    }
+
+    private func image(from dataURL: String) -> NSImage? {
+        guard let comma = dataURL.firstIndex(of: ","),
+              let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...]))
+        else { return nil }
+        return NSImage(data: data)
+    }
+
+    private func noteHelp(_ name: String, _ content: String) -> String {
+        let snippet = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        return snippet.isEmpty ? name : "\(name)\n\n\(snippet.prefix(200))"
+    }
+
+    private func openNote(_ reference: AIChatNoteReference) {
+        Task {
+            do {
+                let id: String
+                if let noteID = reference.noteID {
+                    id = noteID
+                } else {
+                    let excerpt = String(reference.preview
+                        .trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+                    let matches = try await NotesSearchService.load().filter {
+                        $0.title == reference.title &&
+                            !excerpt.isEmpty && $0.text.contains(excerpt)
+                    }
+                    guard matches.count == 1, let match = matches.first else {
+                        attachmentError = tr("ai.chat.noteNotFound")
+                        return
+                    }
+                    id = match.id
+                }
+                try await NotesSearchService.open(id)
+            } catch {
+                attachmentError = error.localizedDescription
+            }
+        }
+    }
+
+    private func openFile(_ path: String) {
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: path) else {
+            attachmentError = tr("ai.chat.fileNotFound")
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func openImage(_ reference: AIChatImageReference) {
+        openImage(name: reference.name,
+                  path: reference.archivedPath ?? reference.path,
+                  dataURL: chat.imageDataURL(for: reference) ?? reference.thumbnailDataURL)
+    }
+
+    private func openImage(name: String, path: String, dataURL: String) {
+        if FileManager.default.fileExists(atPath: path),
+           let image = NSImage(contentsOfFile: path) {
+            imagePreview = AttachmentImagePreview(name: name, image: image)
+        } else if let image = image(from: dataURL) {
+            imagePreview = AttachmentImagePreview(name: name, image: image)
+        } else {
+            attachmentError = tr("ai.chat.fileNotFound")
+        }
     }
 
     private var canSend: Bool {
@@ -509,6 +812,7 @@ struct AIChatView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
             .background(.white.opacity(0.5), in: Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showModelPicker, arrowEdge: .bottom) {
@@ -541,6 +845,7 @@ struct AIChatView: View {
                             .frame(width: 225, alignment: .leading)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 6)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MenuBarView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var updates = UpdateService.shared
 
     var body: some View {
         Button(L10n.tr(model.markdownEnabled ? "menu.disable" : "menu.enable",
@@ -11,6 +12,15 @@ struct MenuBarView: View {
         }
 
         Button(L10n.tr("menu.settings", language: model.language)) { model.showSettings() }
+
+        if let release = updates.availableRelease {
+            Button {
+                model.showUpdatePage()
+            } label: {
+                Label(String(format: L10n.tr("menu.updateAvailable", language: model.language),
+                             release.version), systemImage: "circle.fill")
+            }
+        }
 
         Divider()
 

@@ -5,6 +5,7 @@ enum AIChatHistoryStore {
         let file = historyURL()
         guard FileManager.default.fileExists(atPath: file.path) else { return [] }
         return try JSONDecoder().decode([AIChatSession].self, from: Data(contentsOf: file))
+            .map(hydrateImages)
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
@@ -14,10 +15,51 @@ enum AIChatHistoryStore {
             at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        let data = try JSONEncoder().encode(sessions)
+        let data = try JSONEncoder().encode(sessions.map(stripArchivedImages))
         try data.write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600],
                                               ofItemAtPath: file.path)
+    }
+
+    private static func stripArchivedImages(_ session: AIChatSession) -> AIChatSession {
+        var result = session
+        for entry in session.messages {
+            guard let refs = entry.imageReferences else { continue }
+            for ref in refs where ref.archivedPath != nil {
+                guard result.conversation.indices.contains(ref.conversationIndex) else { continue }
+                let original = result.conversation[ref.conversationIndex]
+                var urls = original.imageURLs
+                guard urls.indices.contains(ref.imageIndex) else { continue }
+                urls[ref.imageIndex] = ""
+                result.conversation[ref.conversationIndex] = .init(
+                    role: original.role, content: original.content, imageURLs: urls
+                )
+            }
+        }
+        return result
+    }
+
+    private static func hydrateImages(_ session: AIChatSession) -> AIChatSession {
+        var result = session
+        for entry in session.messages {
+            guard let refs = entry.imageReferences else { continue }
+            for ref in refs {
+                guard let path = ref.archivedPath,
+                      result.conversation.indices.contains(ref.conversationIndex) else { continue }
+                let dataURL = AIChatAttachmentStore.imageDataURL(at: path)
+                    ?? ref.thumbnailDataURL
+                let original = result.conversation[ref.conversationIndex]
+                var urls = original.imageURLs
+                guard urls.indices.contains(ref.imageIndex), urls[ref.imageIndex].isEmpty else {
+                    continue
+                }
+                urls[ref.imageIndex] = dataURL
+                result.conversation[ref.conversationIndex] = .init(
+                    role: original.role, content: original.content, imageURLs: urls
+                )
+            }
+        }
+        return result
     }
 
     private static func historyURL() -> URL {

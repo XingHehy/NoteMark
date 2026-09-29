@@ -9,10 +9,20 @@ struct AIChatEntry: Codable, Identifiable {
     let noteTitles: [String]?
     let fileNames: [String]?
     let imageNames: [String]?
+    let noteReferences: [AIChatNoteReference]?
+    let fileReferences: [AIChatFileReference]?
+    let imageReferences: [AIChatImageReference]?
+    let createdAt: Date?
+    let attachmentOnly: Bool?
 
     init(role: String, text: String, noteTitle: String? = nil,
          noteTitles: [String]? = nil, fileNames: [String]? = nil,
-         imageNames: [String]? = nil, id: UUID = UUID()) {
+         imageNames: [String]? = nil,
+         noteReferences: [AIChatNoteReference]? = nil,
+         fileReferences: [AIChatFileReference]? = nil,
+         imageReferences: [AIChatImageReference]? = nil,
+         createdAt: Date? = Date(), attachmentOnly: Bool? = nil,
+         id: UUID = UUID()) {
         self.id = id
         self.role = role
         self.text = text
@@ -20,22 +30,52 @@ struct AIChatEntry: Codable, Identifiable {
         self.noteTitles = noteTitles
         self.fileNames = fileNames
         self.imageNames = imageNames
+        self.noteReferences = noteReferences
+        self.fileReferences = fileReferences
+        self.imageReferences = imageReferences
+        self.createdAt = createdAt
+        self.attachmentOnly = attachmentOnly
     }
 }
 
+struct AIChatNoteReference: Codable {
+    let noteID: String?
+    let title: String
+    let preview: String
+}
+
+struct AIChatFileReference: Codable {
+    let name: String
+    let path: String
+    let preview: String
+    let archivedPath: String?
+}
+
+struct AIChatImageReference: Codable {
+    let name: String
+    let path: String
+    let thumbnailDataURL: String
+    let conversationIndex: Int
+    let imageIndex: Int
+    let archivedPath: String?
+}
+
 struct AINoteAttachment: Equatable {
+    let noteID: String?
     let title: String
     let content: String
 
     init?(text: String) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         content = text
+        noteID = nil
         let firstLine = text.components(separatedBy: .newlines)
             .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? ""
         title = String(firstLine.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
     }
 
     init(item: NotesSearchItem) {
+        noteID = item.id
         title = item.title
         content = item.text
     }
@@ -142,7 +182,9 @@ final class AIChatModel: ObservableObject {
         guard !isSending else { return }
         let wasActive = activeSessionID == id
         do {
+            let entryIDs = history.first(where: { $0.id == id })?.messages.map(\.id) ?? []
             try historyRepository.delete(id)
+            for entryID in entryIDs { AIChatAttachmentStore.remove(entryID: entryID) }
             historyErrorMessage = nil
             if wasActive { newConversation() }
         } catch {
@@ -184,6 +226,24 @@ final class AIChatModel: ObservableObject {
         let userMessage = OpenAICompatibleClient.Message(
             role: "user", content: prompt, imageURLs: images.map(\.dataURL)
         )
+        let userConversationIndex = conversation.count
+        let entryID = UUID()
+        let archivedFiles: [String]
+        let archivedImages: [String]
+        do {
+            archivedFiles = try files.enumerated().map { index, file in
+                try AIChatAttachmentStore.archive(file.url, entryID: entryID,
+                                                  index: index, kind: "file")
+            }
+            archivedImages = try images.enumerated().map { index, image in
+                try AIChatAttachmentStore.archiveImage(image.dataURL, entryID: entryID,
+                                                       index: index)
+            }
+        } catch {
+            AIChatAttachmentStore.remove(entryID: entryID)
+            errorMessage = error.localizedDescription
+            return
+        }
         draft = ""
         attachedNotes = []
         attachedFiles = []
@@ -194,7 +254,25 @@ final class AIChatModel: ObservableObject {
                 ? L10n.tr("ai.chat.attachmentMessage", language: AppModel.shared.language)
                 : text, noteTitle: notes.first?.title,
             noteTitles: notes.map(\.title), fileNames: files.map(\.name),
-            imageNames: images.map(\.name)
+            imageNames: images.map(\.name),
+            noteReferences: notes.map {
+                AIChatNoteReference(noteID: $0.noteID, title: $0.title,
+                                    preview: String($0.content.prefix(240)))
+            },
+            fileReferences: files.enumerated().map { index, file in
+                AIChatFileReference(name: file.name, path: file.url.path,
+                                    preview: String(file.text.prefix(240)),
+                                    archivedPath: archivedFiles[index])
+            },
+            imageReferences: images.enumerated().map { index, image in
+                AIChatImageReference(name: image.name, path: image.url.path,
+                                     thumbnailDataURL: image.thumbnailDataURL,
+                                     conversationIndex: userConversationIndex,
+                                     imageIndex: index,
+                                     archivedPath: archivedImages[index])
+            },
+            attachmentOnly: text.isEmpty,
+            id: entryID
         ))
         let assistantID = UUID()
         messages.append(AIChatEntry(role: "assistant", text: "", id: assistantID))
@@ -218,6 +296,7 @@ final class AIChatModel: ObservableObject {
             }
             saveConversation()
         } catch {
+            AIChatAttachmentStore.remove(entryID: entryID)
             errorMessage = AIErrorMessage.text(error, language: AppModel.shared.language)
             draft = text
             attachedNotes = notes
@@ -227,6 +306,23 @@ final class AIChatModel: ObservableObject {
             messages.removeAll { $0.id == assistantID }
             if messages.last?.role == "user" { messages.removeLast() }
         }
+    }
+
+    func imageDataURL(for reference: AIChatImageReference) -> String? {
+        guard conversation.indices.contains(reference.conversationIndex),
+              conversation[reference.conversationIndex].imageURLs.indices.contains(reference.imageIndex)
+        else { return nil }
+        return conversation[reference.conversationIndex].imageURLs[reference.imageIndex]
+    }
+
+    func legacyImageDataURLs(for entryID: UUID) -> [String] {
+        guard let messageIndex = messages.firstIndex(where: { $0.id == entryID }) else {
+            return []
+        }
+        let ordinal = messages[..<messageIndex].filter { $0.role == "user" }.count
+        let userMessages = conversation.filter { $0.role == "user" }
+        guard userMessages.indices.contains(ordinal) else { return [] }
+        return userMessages[ordinal].imageURLs
     }
 
     private func saveConversation() {

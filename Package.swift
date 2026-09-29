@@ -5,5 +5,10 @@ let package = Package(
     name: "NoteMark",
     platforms: [.macOS(.v14)],
     products: [.executable(name: "NoteMark", targets: ["NoteMark"])],
-    targets: [.executableTarget(name: "NoteMark", path: "Sources/NoteMark")]
+    targets: [
+        .executableTarget(
+            name: "NoteMark",
+            path: "Sources/NoteMark"
+        )
+    ]
 )

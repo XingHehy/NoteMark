@@ -34,6 +34,7 @@ final class AppModel: ObservableObject {
     ).union([.highlight])
     @Published private(set) var lastAction = "Waiting for a Markdown trigger"
     @Published var settingsTab: AppSettingsTab = .general
+    @Published var showUpdateSheet = false
 
     private let monitor = NotesContextMonitor()
     private var triggerEngine = MarkdownTriggerEngine()
@@ -64,6 +65,12 @@ final class AppModel: ObservableObject {
         installQuickOpenShortcut()
         refresh()
         if !silentLaunch { showSettings(activate: false) }
+        Task { await UpdateService.shared.checkForUpdates() }
+    }
+
+    func showUpdatePage() {
+        showSettings(tab: .about)
+        showUpdateSheet = true
     }
 
     private func installQuickOpenShortcut() {

@@ -149,9 +149,17 @@ enum NotesDocumentActions {
         var position = 0
         for line in value.components(separatedBy: "\n") {
             let length = (line as NSString).length
+            let paragraph = length > 0 && position < richText.length
+                ? richText.attribute(.paragraphStyle, at: position,
+                                     effectiveRange: nil) as? NSParagraphStyle : nil
+            let list = paragraph?.textLists.last
+            let listMarker = list?.marker(forItemNumber: 1) ?? ""
+            let checklist = list == nil ? nil : checklistItem(in: line, marker: listMarker)
+            let contentOffset = checklist?.contentOffset ?? 0
             var text = ""
-            if length > 0 {
-                let range = NSRange(location: position, length: length)
+            if length > contentOffset {
+                let range = NSRange(location: position + contentOffset,
+                                    length: length - contentOffset)
                 richText.enumerateAttributes(in: range) { attributes, run, _ in
                     let content = (value as NSString).substring(with: run)
                     let traits = fontTraits(attributes)
@@ -175,21 +183,19 @@ enum NotesDocumentActions {
                     }
                 }
             }
-            let paragraph = length > 0 && position < richText.length
-                ? richText.attribute(.paragraphStyle, at: position,
-                                     effectiveRange: nil) as? NSParagraphStyle : nil
-            if let style = paragraph, let list = style.textLists.last {
-                let marker = list.marker(forItemNumber: 1)
+            if let style = paragraph, list != nil {
                 let prefix: String
-                if marker.rangeOfCharacter(from: .decimalDigits) != nil {
+                if let checklist {
+                    prefix = checklist.checked ? "- [x] " : "- [ ] "
+                } else if listMarker.rangeOfCharacter(from: .decimalDigits) != nil {
                     prefix = "1. "
-                } else if marker.contains("☐") || marker.contains("☑") {
-                    prefix = "- [ ] "
                 } else {
                     prefix = "- "
                 }
+                let content = text.trimmingCharacters(in: .whitespaces)
                 text = String(repeating: "  ", count: max(0, style.textLists.count - 1))
-                    + prefix + text.trimmingCharacters(in: .whitespaces)
+                    + (content.isEmpty ? prefix.trimmingCharacters(in: .whitespaces)
+                                       : prefix + content)
             } else if let level = headings[position], !line.hasPrefix("# ") {
                 text = String(repeating: "#", count: level) + " " + text
             }
@@ -197,6 +203,26 @@ enum NotesDocumentActions {
             position += length + 1
         }
         return output.joined(separator: "\n")
+    }
+
+    private static func checklistItem(in line: String, marker: String)
+        -> (checked: Bool, contentOffset: Int)? {
+        let trimmed = line.drop(while: { $0 == " " || $0 == "\t" || $0 == "\u{00A0}" })
+        if let symbol = trimmed.first {
+            let checked = "✓✔☑✅".contains(symbol)
+            let unchecked = "◦○◯☐□".contains(symbol)
+            if checked || unchecked {
+                let remaining = trimmed.dropFirst()
+                if remaining.isEmpty || remaining.first?.isWhitespace == true {
+                    let content = remaining.drop(while: { $0.isWhitespace })
+                    let offset = line[..<content.startIndex].utf16.count
+                    return (checked, offset)
+                }
+            }
+        }
+        if marker.contains("☑") { return (true, 0) }
+        if marker.contains("☐") { return (false, 0) }
+        return nil
     }
 
     private static func fontTraits(_ attributes: [NSAttributedString.Key: Any])

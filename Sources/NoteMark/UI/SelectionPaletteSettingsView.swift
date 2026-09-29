@@ -14,15 +14,25 @@ struct SelectionPaletteSettingsView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
-                VStack(spacing: 6) {
-                    preview(configuration.formats)
-                    preview(configuration.ai)
+                let previewSize = SelectionPaletteLayout.panelSize(
+                    formatCount: configuration.formats.count,
+                    aiCount: configuration.ai.count
+                )
+                VStack(spacing: SelectionPaletteLayout.spacing) {
+                    if !configuration.formats.isEmpty { preview(configuration.formats) }
+                    if !configuration.ai.isEmpty { preview(configuration.ai) }
+                    if configuration.formats.isEmpty && configuration.ai.isEmpty {
+                        Text(tr("selection.empty"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16)
+                .padding(SelectionPaletteLayout.padding)
+                .frame(width: max(previewSize.width, 150))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(Color.primary.opacity(0.08)))
+                .frame(maxWidth: .infinity)
 
                 editor(format: true)
                 editor(format: false)
@@ -32,13 +42,7 @@ struct SelectionPaletteSettingsView: View {
     }
 
     private func preview(_ items: [SelectionPaletteAction]) -> some View {
-        HStack(spacing: 5) {
-            if items.isEmpty {
-                Text(tr("selection.empty"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 32)
-            }
+        HStack(spacing: SelectionPaletteLayout.spacing) {
             ForEach(items) { item in
                 Group {
                     if item.isFormat {
@@ -47,13 +51,13 @@ struct SelectionPaletteSettingsView: View {
                         Text(tr(item.titleKey))
                     }
                 }
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(maxWidth: .infinity, minHeight: 32)
+                    .font(.system(size: item.isFormat ? 13 : 11, weight: .medium))
+                    .frame(maxWidth: .infinity,
+                           minHeight: SelectionPaletteLayout.buttonHeight)
                     .background(Color.primary.opacity(0.06),
-                                in: RoundedRectangle(cornerRadius: 8))
+                                in: RoundedRectangle(cornerRadius: 7))
             }
         }
-        .frame(maxWidth: 520)
     }
 
     private func editor(format: Bool) -> some View {

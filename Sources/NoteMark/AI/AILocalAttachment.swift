@@ -4,10 +4,12 @@ import PDFKit
 
 struct AILocalFileAttachment: Identifiable {
     let id = UUID()
+    let url: URL
     let name: String
     let text: String
 
     init(url: URL) throws {
+        self.url = url
         name = url.lastPathComponent
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         guard data.count <= 10_000_000 else { throw AttachmentError.tooLarge }
@@ -33,16 +35,28 @@ struct AILocalFileAttachment: Identifiable {
 
 struct AIImageAttachment: Identifiable {
     let id = UUID()
+    let url: URL
     let name: String
     let dataURL: String
+    let thumbnailDataURL: String
 
     init(url: URL) throws {
+        self.url = url
         name = url.lastPathComponent
         guard let source = NSImage(contentsOf: url),
               source.size.width > 0, source.size.height > 0 else {
             throw AttachmentError.unreadable
         }
-        let scale = min(1, 1600 / max(source.size.width, source.size.height))
+        let jpeg = try Self.jpegData(source, maxDimension: 1600, quality: 0.78)
+        guard jpeg.count <= 5_000_000 else { throw AttachmentError.tooLarge }
+        dataURL = "data:image/jpeg;base64," + jpeg.base64EncodedString()
+        let thumbnail = try Self.jpegData(source, maxDimension: 120, quality: 0.65)
+        thumbnailDataURL = "data:image/jpeg;base64," + thumbnail.base64EncodedString()
+    }
+
+    private static func jpegData(_ source: NSImage, maxDimension: CGFloat,
+                                 quality: Double) throws -> Data {
+        let scale = min(1, maxDimension / max(source.size.width, source.size.height))
         let size = NSSize(width: max(1, round(source.size.width * scale)),
                           height: max(1, round(source.size.height * scale)))
         let output = NSImage(size: size, flipped: false) { rect in
@@ -52,11 +66,10 @@ struct AIImageAttachment: Identifiable {
         guard let tiff = output.tiffRepresentation,
               let bitmap = NSBitmapImageRep(data: tiff),
               let jpeg = bitmap.representation(using: .jpeg,
-                                               properties: [.compressionFactor: 0.78]) else {
+                                               properties: [.compressionFactor: quality]) else {
             throw AttachmentError.unreadable
         }
-        guard jpeg.count <= 5_000_000 else { throw AttachmentError.tooLarge }
-        dataURL = "data:image/jpeg;base64," + jpeg.base64EncodedString()
+        return jpeg
     }
 }
 
