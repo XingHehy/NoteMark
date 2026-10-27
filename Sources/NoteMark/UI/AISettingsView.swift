@@ -31,6 +31,8 @@ struct AISettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                modelDefaultsSection
+
                 if keychainAccessNeeded {
                     HStack(spacing: 10) {
                         Image(systemName: "key.fill")
@@ -369,6 +371,54 @@ struct AISettingsView: View {
     }
 
     private func tr(_ key: String) -> String { L10n.tr(key, language: language) }
+
+    private var modelDefaultsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(tr("ai.defaults.title"))
+                .font(.system(size: 15, weight: .semibold))
+            Text(tr("ai.defaults.help"))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                modelRow(tr("ai.defaults.chat"), selection: Binding(
+                    get: { store.defaultChoice?.id ?? "" },
+                    set: { store.setDefaultChoiceID($0) }
+                ), inherit: false)
+                ForEach(AIQuickAction.allCases) { action in
+                    Divider().padding(.leading, 16)
+                    modelRow(tr("ai.defaults.\(action.rawValue)"), selection: Binding(
+                        get: { store.quickChoiceID(for: action) },
+                        set: { store.setQuickChoiceID($0, for: action) }
+                    ), inherit: true)
+                }
+            }
+            .background(Color(nsColor: .controlBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: 13))
+            .overlay(RoundedRectangle(cornerRadius: 13)
+                .strokeBorder(Color.primary.opacity(0.08)))
+        }
+    }
+
+    private func modelRow(_ title: String, selection: Binding<String>,
+                          inherit: Bool) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+            Spacer(minLength: 12)
+            Picker(title, selection: selection) {
+                if inherit { Text(tr("ai.defaults.inherit")).tag("") }
+                ForEach(store.choices) { choice in
+                    Text("\(choice.model.name) · \(choice.provider.name)")
+                        .tag(choice.id)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 270)
+            .disabled(store.choices.isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 44)
+    }
 
     private func loadDrafts() {
         do {

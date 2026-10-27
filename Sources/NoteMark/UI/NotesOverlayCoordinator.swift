@@ -3,16 +3,23 @@ import Combine
 import CoreGraphics
 import SwiftUI
 
-private enum SelectionFormat {
-    case bold, italic, underline, list, quote
-
-    var shortcut: (CGKeyCode, CGEventFlags) {
+private extension SelectionPaletteAction {
+    var selectionShortcut: (CGKeyCode, CGEventFlags)? {
         switch self {
         case .bold: (0x0B, .maskCommand)
         case .italic: (0x22, .maskCommand)
         case .underline: (0x20, .maskCommand)
-        case .list: FormattingCommand.bulletedList.shortcut
+        case .title: FormattingCommand.title.shortcut
+        case .heading: FormattingCommand.heading.shortcut
+        case .subheading: FormattingCommand.subheading.shortcut
+        case .body: (0x0B, [.maskCommand, .maskShift])
+        case .monostyled: FormattingCommand.monostyled.shortcut
+        case .bulletedList: FormattingCommand.bulletedList.shortcut
+        case .dashedList: FormattingCommand.dashedList.shortcut
+        case .numberedList: FormattingCommand.numberedList.shortcut
+        case .checklist: FormattingCommand.checklist.shortcut
         case .quote: FormattingCommand.quote.shortcut
+        default: nil
         }
     }
 }
@@ -53,6 +60,8 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
     private var miniSourceContext: EditingContext?
     private var miniSourceValue: String?
     private var exporting = false
+    private var applyingSelectionFont = false
+    var isApplyingSelectionFormat: Bool { applyingSelectionFont }
     private var chat = AIChatModel()
     private var lastSelectionContext: EditingContext?
 
@@ -150,13 +159,11 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
 
     private func showSelectionPalette(at rect: CGRect, context: EditingContext) {
         let configuration = SelectionPaletteConfiguration.shared
-        guard !configuration.formats.isEmpty || !configuration.ai.isEmpty else {
+        guard configuration.rows.contains(where: { !$0.isEmpty }) else {
             selectionPanel?.orderOut(nil)
             return
         }
-        let size = SelectionPaletteLayout.panelSize(
-            formatCount: configuration.formats.count, aiCount: configuration.ai.count
-        )
+        let size = SelectionPaletteLayout.panelSize(rows: configuration.rows)
         let selectionChanged: Bool
         if let previous = lastSelectionContext {
             selectionChanged = !sameSelection(previous, context)
@@ -177,6 +184,7 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
             lastSelectionContext = context
         }
         guard let panel = selectionPanel else { return }
+        if panel.frame.size != size { panel.setContentSize(size) }
         let frame = cocoaRect(rect)
         let window = context.windowRect.map(cocoaRect)
         if let window, !window.intersects(frame) {
@@ -272,6 +280,9 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
         let language = model?.language ?? .system
         let prompt = L10n.tr("ai.prompt.\(action.rawValue)", language: language)
         actionChat.prepare(note: note, selection: context.selectedText, instruction: prompt)
+        if let quickAction = AIQuickAction(rawValue: action.rawValue) {
+            actionChat.preferModel(AIProviderStore.shared.choice(for: quickAction)?.id)
+        }
         showSelectionResult(action: action, context: context, chat: actionChat)
         Task { await actionChat.send() }
     }
@@ -558,12 +569,29 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
         }
     }
 
-    private func apply(_ action: SelectionFormat, to context: EditingContext) {
+    private func apply(_ action: SelectionPaletteAction, to context: EditingContext) {
         selectionPanel?.orderOut(nil)
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == context.pid,
-              AXHelpers.setSelectedRange(context.selectedRange, in: context.element),
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == context.pid else { return }
+        if [.italic, .underline, .highlight, .strikethrough].contains(action),
+           let style = NotesHighlightAction.Style(rawValue: action.rawValue) {
+            guard !applyingSelectionFont else { return }
+            applyingSelectionFont = true
+            Task {
+                defer { applyingSelectionFont = false }
+                let report = await NotesHighlightAction.perform(
+                    style,
+                    to: context.element, pid: context.pid,
+                    range: context.selectedRange, selectedText: context.selectedText
+                )
+                model?.recordSelectionFormattingResult(report.detail)
+            }
+            return
+        }
+        guard AXHelpers.attribute(kAXValueAttribute, of: context.element) as? String == context.value else { return }
+        _ = AXUIElementSetAttributeValue(context.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        guard AXHelpers.setSelectedRange(context.selectedRange, in: context.element) else { return }
+        guard let (key, flags) = action.selectionShortcut,
               let source = CGEventSource(stateID: .hidSystemState) else { return }
-        let (key, flags) = action.shortcut
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { return }
         down.flags = flags
@@ -668,20 +696,22 @@ private struct NotesCornerToolbar: View {
 private struct NotesSelectionPalette: View {
     @ObservedObject private var configuration = SelectionPaletteConfiguration.shared
     let language: AppLanguage
-    let format: (SelectionFormat) -> Void
+    let format: (SelectionPaletteAction) -> Void
     let ai: (SelectionPaletteAction) -> Void
 
     var body: some View {
         VStack(spacing: SelectionPaletteLayout.spacing) {
-            if !configuration.formats.isEmpty {
+            ForEach(0..<2, id: \.self) { index in
+                let row = configuration.rows[index]
                 HStack(spacing: SelectionPaletteLayout.spacing) {
-                    ForEach(configuration.formats) { item in formatButton(item) }
+                    ForEach(row) { item in
+                        actionButton(item, width: SelectionPaletteLayout.width(
+                            for: item, in: row, rows: configuration.rows
+                        ))
+                    }
                 }
-            }
-            if !configuration.ai.isEmpty {
-                HStack(spacing: SelectionPaletteLayout.spacing) {
-                    ForEach(configuration.ai) { item in aiButton(item) }
-                }
+                .frame(maxWidth: .infinity, minHeight: SelectionPaletteLayout.buttonHeight,
+                       alignment: .leading)
             }
         }
         .padding(SelectionPaletteLayout.padding)
@@ -691,45 +721,32 @@ private struct NotesSelectionPalette: View {
         .shadow(color: .black.opacity(0.16), radius: 14, y: 6)
     }
 
-    private func formatButton(_ item: SelectionPaletteAction) -> some View {
+    private func actionButton(_ item: SelectionPaletteAction, width: CGFloat) -> some View {
         Button {
-            let action: SelectionFormat
-            switch item {
-            case .bold: action = .bold
-            case .italic: action = .italic
-            case .underline: action = .underline
-            case .quote: action = .quote
-            default: action = .list
+            if item.isFormat { format(item) } else { ai(item) }
+        } label: {
+            Group {
+                if !item.isFormat {
+                    Text(tr(item.titleKey))
+                        .font(.system(size: 10, weight: .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                } else if let short = item.shortLabel {
+                    Text(short).font(.system(size: 13, weight: .semibold))
+                } else {
+                    Image(systemName: item.symbol)
+                        .font(.system(size: 14, weight: .medium))
+                }
             }
-            format(action)
-        } label: {
-            Image(systemName: item.symbol)
-                .font(.system(size: 14, weight: .medium))
-                .frame(maxWidth: .infinity,
-                       minHeight: SelectionPaletteLayout.buttonHeight)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
-        .help(tr(item.titleKey))
-        .accessibilityLabel(tr(item.titleKey))
-    }
-
-    private func aiButton(_ item: SelectionPaletteAction) -> some View {
-        Button {
-            ai(item)
-        } label: {
-            Text(tr(item.titleKey))
-                .font(.system(size: 11, weight: .medium))
-                .frame(maxWidth: .infinity,
-                       minHeight: SelectionPaletteLayout.buttonHeight)
+                .frame(width: width,
+                       height: SelectionPaletteLayout.buttonHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .background(item == .ask ? Color.accentColor.opacity(0.18)
-                    : Color.primary.opacity(0.05),
-                    in: RoundedRectangle(cornerRadius: 7))
+                    : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
         .help(tr(item.titleKey))
+        .accessibilityLabel(tr(item.titleKey))
     }
 
     private func tr(_ key: String) -> String { L10n.tr(key, language: language) }

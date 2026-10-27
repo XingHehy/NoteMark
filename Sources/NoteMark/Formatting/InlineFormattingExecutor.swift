@@ -208,7 +208,7 @@ struct InlineFormattingExecutor {
 }
 
 @MainActor
-private struct ClipboardSnapshot {
+struct ClipboardSnapshot {
     let items: [NSPasteboardItem]
 
     static func capture() -> Self? {

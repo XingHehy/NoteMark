@@ -108,6 +108,7 @@ final class AIChatModel: ObservableObject {
     }
     private var conversation: [OpenAICompatibleClient.Message] = []
     private var defaultNote: AINoteAttachment?
+    @Published private(set) var preferredChoiceID: String?
     private let historyRepository = AIChatHistoryRepository.shared
     private var historyObserver: AnyCancellable?
 
@@ -141,6 +142,20 @@ final class AIChatModel: ObservableObject {
         }
     }
 
+    func preferModel(_ choiceID: String?) {
+        preferredChoiceID = choiceID
+    }
+
+    func selectModel(_ choiceID: String) {
+        guard AIProviderStore.shared.choice(id: choiceID) != nil else { return }
+        preferredChoiceID = choiceID
+    }
+
+    var currentChoice: AIModelChoice? {
+        preferredChoiceID.flatMap { AIProviderStore.shared.choice(id: $0) }
+            ?? AIProviderStore.shared.defaultChoice
+    }
+
     func attachCurrentNote() {
         if let defaultNote, !attachedNotes.contains(defaultNote) {
             attachedNotes.append(defaultNote)
@@ -163,6 +178,7 @@ final class AIChatModel: ObservableObject {
         attachedFiles = []
         attachedImages = []
         errorMessage = nil
+        preferredChoiceID = nil
     }
 
     func openHistory(_ id: UUID) {
@@ -176,6 +192,7 @@ final class AIChatModel: ObservableObject {
         attachedImages = []
         attachedSelection = nil
         errorMessage = nil
+        preferredChoiceID = nil
     }
 
     func deleteHistory(_ id: UUID) {
@@ -205,7 +222,7 @@ final class AIChatModel: ObservableObject {
             errorMessage = AIErrorMessage.text(error, language: AppModel.shared.language)
             return
         }
-        guard let choice = AIProviderStore.shared.selectedChoice else {
+        guard let choice = currentChoice else {
             errorMessage = "No AI model is configured"
             return
         }

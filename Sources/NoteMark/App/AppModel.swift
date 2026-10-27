@@ -239,6 +239,9 @@ final class AppModel: ObservableObject {
             return
         }
 
+        // Menu commands own the Notes selection briefly. Don't compete with
+        // their bounded worker by polling the same AX tree on the UI thread.
+        guard overlay?.isApplyingSelectionFormat != true else { return }
         switch monitor.snapshot() {
         case .inactive:
             overlay?.hideFloatingPanels()
@@ -340,6 +343,11 @@ final class AppModel: ObservableObject {
 
     func openAIChat(selection: String? = nil, instruction: String? = nil) {
         overlay?.showChat(selection: selection, instruction: instruction)
+    }
+
+    func recordSelectionFormattingResult(_ detail: String) {
+        lastAction = detail
+        NSLog("[NoteMark] Selection format: %@", detail)
     }
 
     func chatDidClose() {

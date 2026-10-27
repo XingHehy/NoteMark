@@ -14,12 +14,9 @@ clang -fobjc-arc -isysroot "${sdk}" -mmacosx-version-min=14.0 \
     .build/NoteMark-menu.svg Assets/NoteMark-menu.png
 
 if ! iconutil -c icns "${iconset}" -o Assets/NoteMark.icns; then
-    # Some macOS builds reject even an iconset extracted from a valid icns.
-    # Reuse the previously generated icon only when it is newer than the SVG.
-    if [[ ! -f Assets/NoteMark.icns || Assets/NoteMark.icns -ot "${source_svg}" ]]; then
-        print -u2 "iconutil failed and no current NoteMark.icns is available"
-        exit 1
-    fi
-    print -u2 "iconutil rejected the iconset; reusing the current NoteMark.icns"
+    # Some macOS builds reject valid iconsets. Pack the newly rendered PNGs
+    # directly so a build can never silently retain an older icon.
+    python3 scripts/make-icns.py "${iconset}" Assets/NoteMark.icns
+    print -u2 "iconutil rejected the iconset; packed the current PNG representations"
 fi
 print "Built ${PWD}/Assets/NoteMark.icns"

@@ -739,7 +739,7 @@ struct AIChatView: View {
     private var canSend: Bool {
         (!chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
          !chat.attachedFiles.isEmpty || !chat.attachedImages.isEmpty) &&
-            !chat.isSending && providers.selectedChoice != nil
+            !chat.isSending && chat.currentChoice != nil
     }
 
     private func pickLocalFile() {
@@ -795,11 +795,11 @@ struct AIChatView: View {
             HStack(spacing: 7) {
                 Image(systemName: "sparkles").foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(providers.selectedChoice.map {
+                    Text(chat.currentChoice.map {
                         $0.model.name.isEmpty ? $0.model.modelID : $0.model.name
                     } ?? tr("ai.chat.noModel"))
                         .font(.system(size: 12, weight: .semibold))
-                    if let choice = providers.selectedChoice {
+                    if let choice = chat.currentChoice {
                         Text(choice.provider.name)
                             .font(.system(size: 10))
                             .foregroundStyle(.secondary)
@@ -825,7 +825,7 @@ struct AIChatView: View {
                 } else {
                     ForEach(providers.choices) { choice in
                         Button {
-                            providers.selectedChoiceID = choice.id
+                            chat.selectModel(choice.id)
                             showModelPicker = false
                         } label: {
                             HStack {
@@ -838,7 +838,7 @@ struct AIChatView: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if choice.id == providers.selectedChoice?.id {
+                                if choice.id == chat.currentChoice?.id {
                                     Image(systemName: "checkmark")
                                 }
                             }

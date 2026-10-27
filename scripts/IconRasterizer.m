@@ -25,6 +25,26 @@ static BOOL writePNG(NSImage *source, NSString *path, NSInteger pixels) {
     return [png writeToFile:path atomically:YES];
 }
 
+static BOOL writeARGB(NSString *pngPath, NSString *outputPath) {
+    NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:pngPath]];
+    if (!bitmap) return NO;
+    NSInteger count = bitmap.pixelsWide * bitmap.pixelsHigh;
+    NSMutableData *data = [NSMutableData dataWithLength:count * 4];
+    uint8_t *bytes = data.mutableBytes;
+    for (NSInteger y = 0; y < bitmap.pixelsHigh; y++) {
+        for (NSInteger x = 0; x < bitmap.pixelsWide; x++) {
+            // Legacy ARGB ICNS representations are interpreted in Generic RGB.
+            NSColor *color = [[bitmap colorAtX:x y:y] colorUsingColorSpace:[NSColorSpace genericRGBColorSpace]];
+            NSInteger index = y * bitmap.pixelsWide + x;
+            bytes[index] = lround(color.alphaComponent * 255);
+            bytes[count + index] = lround(color.redComponent * color.alphaComponent * 255);
+            bytes[count * 2 + index] = lround(color.greenComponent * color.alphaComponent * 255);
+            bytes[count * 3 + index] = lround(color.blueComponent * color.alphaComponent * 255);
+        }
+    }
+    return [data writeToFile:outputPath atomically:YES];
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc != 6) return 1;
@@ -49,6 +69,13 @@ int main(int argc, const char *argv[]) {
                 NSString *path = [iconsetPath stringByAppendingPathComponent:name];
                 if (!writePNG(source, path, base * scale)) return 4;
             }
+        }
+        NSString *argbPath = [iconsetPath stringByAppendingString:@".argb"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:argbPath withIntermediateDirectories:YES attributes:nil error:nil];
+        for (NSNumber *size in @[@16, @32]) {
+            NSString *png = [iconsetPath stringByAppendingPathComponent:[NSString stringWithFormat:@"icon_%@x%@.png", size, size]];
+            NSString *raw = [argbPath stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.argb", size]];
+            if (!writeARGB(png, raw)) return 5;
         }
     }
     return 0;

@@ -102,6 +102,11 @@ struct AIModelChoice: Identifiable, Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
+enum AIQuickAction: String, CaseIterable, Identifiable {
+    case explain, rewrite, summarize
+    var id: String { rawValue }
+}
+
 @MainActor
 final class AIProviderStore: ObservableObject {
     static let shared = AIProviderStore()
@@ -115,6 +120,8 @@ final class AIProviderStore: ObservableObject {
     @Published var selectedChoiceID: String {
         didSet { UserDefaults.standard.set(selectedChoiceID, forKey: "ai.selectedChoiceID") }
     }
+    @Published private(set) var defaultChoiceID: String
+    @Published private(set) var quickChoiceIDs: [String: String]
 
     var choices: [AIModelChoice] {
         providers.filter(\.isEnabled).flatMap { provider in
@@ -124,11 +131,46 @@ final class AIProviderStore: ObservableObject {
     }
 
     var selectedChoice: AIModelChoice? {
-        choices.first { $0.id == selectedChoiceID } ?? choices.first
+        choices.first { $0.id == selectedChoiceID } ?? defaultChoice
+    }
+
+    var defaultChoice: AIModelChoice? {
+        choices.first { $0.id == defaultChoiceID } ?? choices.first
+    }
+
+    func quickChoiceID(for action: AIQuickAction) -> String {
+        let id = quickChoiceIDs[action.rawValue] ?? ""
+        return choices.contains(where: { $0.id == id }) ? id : ""
+    }
+
+    func choice(for action: AIQuickAction) -> AIModelChoice? {
+        choices.first { $0.id == quickChoiceID(for: action) } ?? defaultChoice
+    }
+
+    func choice(id: String) -> AIModelChoice? {
+        choices.first { $0.id == id }
+    }
+
+    func setDefaultChoiceID(_ id: String) {
+        guard choices.contains(where: { $0.id == id }) else { return }
+        defaultChoiceID = id
+        selectedChoiceID = id
+        UserDefaults.standard.set(id, forKey: "ai.defaultChoiceID")
+    }
+
+    func setQuickChoiceID(_ id: String, for action: AIQuickAction) {
+        guard id.isEmpty || choices.contains(where: { $0.id == id }) else { return }
+        if id.isEmpty { quickChoiceIDs.removeValue(forKey: action.rawValue) }
+        else { quickChoiceIDs[action.rawValue] = id }
+        UserDefaults.standard.set(quickChoiceIDs, forKey: "ai.quickChoiceIDs")
     }
 
     private init() {
-        selectedChoiceID = UserDefaults.standard.string(forKey: "ai.selectedChoiceID") ?? ""
+        let savedDefaultChoiceID = UserDefaults.standard.string(forKey: "ai.defaultChoiceID")
+            ?? UserDefaults.standard.string(forKey: "ai.selectedChoiceID") ?? ""
+        defaultChoiceID = savedDefaultChoiceID
+        quickChoiceIDs = UserDefaults.standard.dictionary(forKey: "ai.quickChoiceIDs") as? [String: String] ?? [:]
+        selectedChoiceID = savedDefaultChoiceID
         if let data = UserDefaults.standard.data(forKey: "ai.providers"),
            let saved = try? JSONDecoder().decode([AIProviderConfiguration].self, from: data) {
             providers = saved

@@ -10,6 +10,16 @@ if [[ "${mode}" != "--prepare" && "${mode}" != "--publish" && "${mode}" != "--re
     exit 2
 fi
 
+if [[ "${mode}" == "--prepare" ]]; then
+    planned_version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Resources/Info.plist)"
+    planned_zip="${root}/.build/releases/v${planned_version}/NoteMark-v${planned_version}-macOS.zip"
+    [[ ! -e "${planned_zip}" ]] || {
+        print -u2 "Release archive already exists: ${planned_zip}"
+        print -u2 "Use scripts/package-test.sh for local tests."
+        exit 1
+    }
+fi
+
 public_repo="XingHehy/NoteMark"
 public_dir="${NOTEMARK_PUBLIC_REPO_DIR:-${root}/NoteMark-APP}"
 [[ -f "${public_dir}/README.md" && -f "${public_dir}/README-en.md" && -f "${public_dir}/CHANGELOG.md" ]] || {
@@ -63,7 +73,7 @@ mkdir -p "${output_dir}"
 zip_path="${output_dir}/${asset}"
 checksum_path="${zip_path}.sha256"
 
-ditto -c -k --sequesterRsrc --keepParent "${app}" "${zip_path}"
+ditto -c -k --norsrc --noextattr --keepParent "${app}" "${zip_path}"
 (cd "${output_dir}" && shasum -a 256 "${asset}" > "${asset}.sha256")
 unzip -t "${zip_path}" >/dev/null
 

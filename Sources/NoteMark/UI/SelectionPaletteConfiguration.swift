@@ -2,27 +2,46 @@ import Combine
 import Foundation
 
 enum SelectionPaletteAction: String, CaseIterable, Identifiable, Codable {
-    case bold, italic, underline, quote, list
-    case explain, summarize, rewrite, ask
+    case bold, italic, underline, strikethrough, highlight
+    case title, heading, subheading, body, monostyled
+    case bulletedList, dashedList, numberedList, checklist, quote
+    case explain, rewrite, summarize, ask
 
     var id: String { rawValue }
     var isFormat: Bool {
         switch self {
-        case .bold, .italic, .underline, .quote, .list: true
-        default: false
+        case .explain, .rewrite, .summarize, .ask: false
+        default: true
         }
     }
     var titleKey: String { "overlay.\(rawValue)" }
+    var shortLabel: String? {
+        switch self {
+        case .title: "H₁"
+        case .heading: "H₂"
+        case .subheading: "H₃"
+        case .body: "A"
+        case .monostyled: "M"
+        default: nil
+        }
+    }
     var symbol: String {
         switch self {
         case .bold: "bold"
         case .italic: "italic"
         case .underline: "underline"
+        case .strikethrough: "strikethrough"
+        case .highlight: "pencil.tip"
+        case .title, .heading, .subheading, .body: "textformat"
+        case .monostyled: "curlybraces"
+        case .bulletedList: "list.bullet"
+        case .dashedList: "list.dash"
+        case .numberedList: "list.number"
+        case .checklist: "checklist"
         case .quote: "quote.opening"
-        case .list: "list.bullet"
         case .explain: "lightbulb"
-        case .summarize: "text.alignleft"
         case .rewrite: "pencil.line"
+        case .summarize: "text.alignleft"
         case .ask: "questionmark.bubble"
         }
     }
@@ -31,43 +50,55 @@ enum SelectionPaletteAction: String, CaseIterable, Identifiable, Codable {
 @MainActor
 final class SelectionPaletteConfiguration: ObservableObject {
     static let shared = SelectionPaletteConfiguration()
-    @Published private(set) var formats: [SelectionPaletteAction]
-    @Published private(set) var ai: [SelectionPaletteAction]
+    @Published private(set) var rows: [[SelectionPaletteAction]]
+
+    var available: [SelectionPaletteAction] {
+        let selected = Set(rows.flatMap { $0 })
+        return SelectionPaletteAction.allCases.filter { !selected.contains($0) }
+    }
 
     private init() {
-        func restored(_ key: String, defaults: [SelectionPaletteAction], format: Bool)
-            -> [SelectionPaletteAction] {
-            guard let names = UserDefaults.standard.stringArray(forKey: key) else { return defaults }
-            var seen = Set<SelectionPaletteAction>()
-            return names.compactMap(SelectionPaletteAction.init(rawValue:))
-                .filter { $0.isFormat == format && seen.insert($0).inserted }
+        let defaults = UserDefaults.standard
+        if let saved = defaults.array(forKey: "selectionPalette.rows") as? [[String]],
+           saved.count == 2 {
+            rows = Self.normalized(saved.map { $0.compactMap(SelectionPaletteAction.init(rawValue:)) })
+        } else {
+            let oldFormats = defaults.stringArray(forKey: "selectionPalette.formats")?
+                .compactMap { $0 == "list" ? .bulletedList : SelectionPaletteAction(rawValue: $0) }
+                .filter(\.isFormat) ?? [.bold, .italic, .underline, .quote, .bulletedList]
+            let oldAI = defaults.stringArray(forKey: "selectionPalette.ai")?
+                .compactMap(SelectionPaletteAction.init(rawValue:))
+                .filter { !$0.isFormat } ?? [.explain, .rewrite, .summarize, .ask]
+            rows = Self.normalized([oldFormats, oldAI])
         }
-        formats = restored("selectionPalette.formats", defaults:
-            [.bold, .italic, .underline, .quote, .list], format: true)
-        ai = restored("selectionPalette.ai", defaults:
-            [.explain, .summarize, .rewrite, .ask], format: false)
     }
 
-    func setEnabled(_ action: SelectionPaletteAction, enabled: Bool) {
-        var items = action.isFormat ? formats : ai
-        items.removeAll { $0 == action }
-        if enabled { items.append(action) }
-        save(items, format: action.isFormat)
+    func place(_ action: SelectionPaletteAction, in row: Int,
+               near target: SelectionPaletteAction? = nil, after: Bool = false) {
+        guard (0..<2).contains(row), target != action else { return }
+        var updated = rows
+        for index in updated.indices { updated[index].removeAll { $0 == action } }
+        let destination = target.flatMap { updated[row].firstIndex(of: $0) }
+            .map { $0 + (after ? 1 : 0) } ?? updated[row].count
+        updated[row].insert(action, at: destination)
+        save(updated)
     }
 
-    func move(_ action: SelectionPaletteAction, before target: SelectionPaletteAction) {
-        guard action.isFormat == target.isFormat else { return }
-        var items = action.isFormat ? formats : ai
-        guard items.contains(action), items.contains(target), action != target else { return }
-        items.removeAll { $0 == action }
-        guard let targetIndex = items.firstIndex(of: target) else { return }
-        items.insert(action, at: targetIndex)
-        save(items, format: action.isFormat)
+    func remove(_ action: SelectionPaletteAction) {
+        var updated = rows
+        for index in updated.indices { updated[index].removeAll { $0 == action } }
+        save(updated)
     }
 
-    private func save(_ items: [SelectionPaletteAction], format: Bool) {
-        if format { formats = items } else { ai = items }
-        UserDefaults.standard.set(items.map(\.rawValue),
-                                  forKey: format ? "selectionPalette.formats" : "selectionPalette.ai")
+    private func save(_ value: [[SelectionPaletteAction]]) {
+        rows = Self.normalized(value)
+        UserDefaults.standard.set(rows.map { $0.map(\.rawValue) }, forKey: "selectionPalette.rows")
+    }
+
+    private static func normalized(_ value: [[SelectionPaletteAction]]) -> [[SelectionPaletteAction]] {
+        var seen = Set<SelectionPaletteAction>()
+        return value.prefix(2).map { row in
+            row.filter { seen.insert($0).inserted }
+        }
     }
 }

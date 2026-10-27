@@ -18,8 +18,7 @@ rectangles = {
     ("648", "522"), ("774", "522"), ("570", "595"), ("546", "705"),
 }
 card = next(element for element in source.iter(f"{{{SVG}}}rect")
-            if element.get("x") == "100" and element.get("y") == "88"
-            and element.get("width") == "824" and element.get("height") == "848")
+            if element.get("id") == "app-icon-background")
 outline = copy.deepcopy(card)
 outline.attrib.update({"fill": "none", "stroke": "#000000", "stroke-width": "65"})
 menu.append(outline)
