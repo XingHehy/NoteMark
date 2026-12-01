@@ -4,11 +4,10 @@ import Foundation
 
 enum NotesHighlightAction {
     enum Style: String, Sendable {
-        case underline, italic, strikethrough, highlight
+        case italic, strikethrough, highlight
 
         var labels: Set<String> {
             switch self {
-            case .underline: ["underline", "下划线", "下劃線"]
             case .italic: ["italic", "斜体", "斜體"]
             case .strikethrough: ["strikethrough", "strike through", "删除线", "刪除線", "中划线"]
             case .highlight: ["highlight", "highlight text", "高亮标记", "高亮", "高亮显示", "反白"]
@@ -49,10 +48,6 @@ enum NotesHighlightAction {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
             return Report(applied: false, detail: "\(style.rawValue): Notes is no longer active")
         }
-        if let explicitStyle = SelectionTextStyleTransform.Style(rawValue: style.rawValue) {
-            return await SelectionTextStyleAction.perform(explicitStyle, editor: editor,
-                pid: pid, range: range, selectedText: selectedText)
-        }
         let request = Request(style: style, editor: editor, pid: pid,
                               range: range, selectedText: selectedText)
         return await Task.detached(priority: .userInitiated) {
@@ -76,6 +71,10 @@ enum NotesHighlightAction {
             return Report(applied: false, detail: "\(style.rawValue): Format menu not found")
         }
 
+        let body = originalValue as NSString
+        guard NSMaxRange(range) <= body.length, body.substring(with: range) == selectedText else {
+            return Report(applied: false, detail: "\(style.rawValue): selection changed")
+        }
         defer {
             closeMenus(format)
             _ = AXUIElementSetMessagingTimeout(editor, 0.08)
@@ -86,9 +85,11 @@ enum NotesHighlightAction {
             _ = AXUIElementSetMessagingTimeout(editor, 0)
         }
         _ = AXUIElementSetMessagingTimeout(editor, 0.1)
-        _ = AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        guard AXHelpers.setSelectedRange(range, in: editor) else {
-            return Report(applied: false, detail: "\(style.rawValue): selection restore failed")
+        if style != .italic || AXHelpers.range(AXHelpers.attribute(kAXSelectedTextRangeAttribute, of: editor)) != range {
+            _ = AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            guard AXHelpers.setSelectedRange(range, in: editor) else {
+                return Report(applied: false, detail: "\(style.rawValue): selection restore failed")
+            }
         }
         try? await Task.sleep(for: .milliseconds(25))
         let notesActive = await MainActor.run { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
@@ -248,12 +249,19 @@ enum NotesHighlightAction {
         guard let text = AXHelpers.richText(for: range, in: editor), text.length == range.length else { return nil }
         var runs: [String] = []
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, run, _ in
+            if style == .italic {
+                let font = attributes[.font] as? NSFont
+                let axFont = attributes[NSAttributedString.Key("AXFont")] as? [String: Any]
+                let name = font?.fontName ?? axFont?["AXFontName"] as? String ?? ""
+                let slant = (attributes[.obliqueness] as? NSNumber)?.stringValue ?? ""
+                runs.append("\(run.location):\(run.length):\(name):\(slant)")
+                return
+            }
             for (key, value) in attributes {
                 let name = key.rawValue.lowercased()
                 let relevant: Bool
                 switch style {
-                case .underline: relevant = name.contains("underline")
-                case .italic: relevant = name.contains("italic") || name.contains("oblique")
+                case .italic: relevant = false
                 case .strikethrough: relevant = name.contains("strike")
                 case .highlight: relevant = name.contains("highlight") || name.contains("background") || name.contains("foreground")
                 }

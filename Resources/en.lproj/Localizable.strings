@@ -189,6 +189,7 @@
 "overlay.outline" = "Outline";
 "overlay.more" = "More";
 "overlay.copy" = "Copy";
+"overlay.copyMarkdown" = "Copy Markdown";
 "overlay.exportText" = "Export TXT";
 "overlay.exportMarkdown" = "Export Markdown";
 "overlay.exportPDF" = "Export PDF";
@@ -215,6 +216,7 @@
 "overlay.outline.empty" = "This note has no text yet.";
 "overlay.bold" = "Bold";
 "overlay.italic" = "Italic";
+"overlay.formatMixed" = "Partially applied";
 "overlay.underline" = "Underline";
 "overlay.quote" = "Quote";
 "overlay.list" = "Bulleted list";

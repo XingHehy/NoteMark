@@ -79,7 +79,10 @@ enum AXHelpers {
     }
 
     static func richText(for range: NSRange, in element: AXUIElement) -> NSAttributedString? {
-        if let attributed = attributedString(for: range, in: element) { return attributed }
+        attributedString(for: range, in: element) ?? rtf(for: range, in: element)
+    }
+
+    static func rtf(for range: NSRange, in element: AXUIElement) -> NSAttributedString? {
         var cfRange = CFRange(location: range.location, length: range.length)
         guard let parameter = AXValueCreate(.cfRange, &cfRange) else { return nil }
         var result: CFTypeRef?

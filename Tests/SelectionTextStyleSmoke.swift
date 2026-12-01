@@ -3,55 +3,56 @@ import AppKit
 @main
 struct SelectionTextStyleSmoke {
     @MainActor
-    static func main() throws {
-        let regular = NSFont(name: "PingFangSC-Regular", size: 15) ?? .systemFont(ofSize: 15)
-        let bold = NSFontManager.shared.convert(NSFont.systemFont(ofSize: 15), toHaveTrait: .boldFontMask)
-        let italicBold = NSFontManager.shared.convert(bold, toHaveTrait: .italicFontMask)
-        let text = NSMutableAttributedString(string: "你好aa22", attributes: [.font: regular])
-        let latin = NSRange(location: 2, length: 4)
-        text.addAttributes([.font: italicBold, .link: URL(string: "https://example.com")!], range: latin)
-        text.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue,
-                          range: NSRange(location: 2, length: 2))
+    static func main() {
+        let sample = "你好hello123！%"
+        let regular = NSFont.systemFont(ofSize: 15)
+        let italic = NSFontManager.shared.convert(regular, toHaveTrait: .italicFontMask)
+        let latin = NSRange(location: 2, length: 8)
+        let selection = NSRange(location: 17, length: sample.utf16.count)
 
-        let clearedUnderline = SelectionTextStyleTransform.toggled(.underline, in: text)
-        precondition(!clearedUnderline.enabled && !SelectionTextStyleTransform.isEnabled(.underline, in: clearedUnderline.text))
-        precondition(clearedUnderline.text.attribute(.font, at: 2, effectiveRange: nil) as? NSFont == italicBold)
-        precondition(clearedUnderline.text.attribute(.link, at: 2, effectiveRange: nil) != nil)
-        let restoredUnderline = SelectionTextStyleTransform.toggled(.underline, in: clearedUnderline.text)
-        precondition(restoredUnderline.enabled)
-        precondition(SelectionTextStyleTransform.isEnabled(.underline, in: restoredUnderline.text))
+        let text = NSMutableAttributedString(string: sample, attributes: [.font: regular])
+        precondition(SelectionItalicStyle.partialRanges(selection: selection, selectedText: sample, richText: text) == nil)
+        precondition(SelectionItalicStyle.partialRanges(selection: selection, selectedText: sample, richText: nil) == nil)
+        text.addAttribute(.font, value: italic, range: latin)
+        let partial = SelectionItalicStyle.partialRanges(selection: selection, selectedText: sample, richText: text)
+        precondition(partial == [NSRange(location: 19, length: 8)])
+        precondition(SelectionItalicStyle.partialRanges(selection: selection, selectedText: "different", richText: text) == nil)
 
-        let clearedItalic = SelectionTextStyleTransform.toggled(.italic, in: text)
-        precondition(!clearedItalic.enabled && !SelectionTextStyleTransform.isEnabled(.italic, in: clearedItalic.text))
-        let resultingFont = clearedItalic.text.attribute(.font, at: 2, effectiveRange: nil) as! NSFont
-        precondition(NSFontManager.shared.traits(of: resultingFont).contains(.boldFontMask))
-        precondition(clearedItalic.text.attribute(.underlineStyle, at: 2, effectiveRange: nil) != nil)
-        precondition(clearedItalic.text.string == text.string)
+        let checklist = "路线需要在地图内，如 vehicle_1782778449，需要跳过生成"
+        let range = NSRange(location: 40, length: checklist.utf16.count)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.textLists = [NSTextList(markerFormat: .circle, options: 0)]
+        let rich = NSAttributedString(string: checklist, attributes: [.font: regular, .paragraphStyle: paragraph])
+        precondition(SelectionItalicStyle.partialRanges(selection: range, selectedText: checklist, richText: rich) == nil)
 
-        let rtf = try clearedItalic.text.data(from: NSRange(location: 0, length: text.length),
-                                              documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
-        let decoded = NSAttributedString(rtf: rtf, documentAttributes: nil)!
-        precondition(decoded.string == text.string && !SelectionTextStyleTransform.isEnabled(.italic, in: decoded))
-        precondition(decoded.attribute(.link, at: 2, effectiveRange: nil) != nil)
-        precondition(SelectionTextStyleTransform.isEnabled(.underline, in: decoded))
+        let action = SelectionPaletteAction.italic
+        precondition(action.isFormat && action.selectionShortcut == nil)
+        let menuStyle = NotesHighlightAction.Style(rawValue: action.rawValue)
+        precondition(menuStyle == .italic)
+        precondition(menuStyle?.labels == ["italic", "斜体", "斜體"])
 
-        let oblique = NSAttributedString(string: "aa", attributes: [.font: regular, .obliqueness: 0.2])
-        let clearedOblique = SelectionTextStyleTransform.toggled(.italic, in: oblique)
-        precondition(!clearedOblique.enabled && clearedOblique.text.attribute(.obliqueness, at: 0, effectiveRange: nil) == nil)
+        let formatted = NSMutableAttributedString(string: "hello123\n", attributes: [.font: regular])
+        let content = NSRange(location: 0, length: 8)
+        let half = NSRange(location: 0, length: 4)
+        let boldItalic = NSFontManager.shared.convert(italic, toHaveTrait: .boldFontMask)
+        formatted.addAttribute(.font, value: boldItalic, range: half)
+        formatted.addAttribute(.underlineStyle, value: 1, range: content)
+        formatted.addAttribute(.backgroundColor, value: NSColor.systemYellow, range: half)
+        let ax = NSMutableAttributedString(string: formatted.string)
+        ax.addAttribute(.init("AXStrikethrough"), value: true, range: content)
+        let states = SelectionFormatStateReader.states(in: [ax, formatted])
+        precondition(states[.bold] == .mixed && states[.italic] == .mixed)
+        precondition(states[.underline] == .active && states[.strikethrough] == .active)
+        precondition(states[.highlight] == .mixed)
 
-        let file = FileWrapper(regularFileWithContents: Data("attachment contents".utf8))
-        file.preferredFilename = "example.txt"
-        let attached = NSMutableAttributedString(attributedString: text)
-        attached.append(NSAttributedString(attachment: NSTextAttachment(fileWrapper: file)))
-        let transformedAttachment = SelectionTextStyleTransform.toggled(.underline, in: attached).text
-        let rtfd = try transformedAttachment.data(from: NSRange(location: 0, length: attached.length),
-            documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
-        let restoredAttachment = try NSAttributedString(data: rtfd,
-            options: [.documentType: NSAttributedString.DocumentType.rtfd], documentAttributes: nil)
-        let attachment = restoredAttachment.attribute(.attachment, at: restoredAttachment.length - 1,
-                                                      effectiveRange: nil) as! NSTextAttachment
-        precondition(restoredAttachment.string == attached.string)
-        precondition(attachment.fileWrapper?.regularFileContents == file.regularFileContents)
-        print("Mixed CJK/Latin toggles, other styles, links, RTF and attachment RTFD round-trips passed.")
+        let checklistStyle = NSMutableParagraphStyle()
+        checklistStyle.textLists = [NSTextList(markerFormat: .check, options: 0)]
+        let listText = NSAttributedString(string: checklist, attributes: [.paragraphStyle: checklistStyle])
+        precondition(SelectionFormatStateReader.states(in: [listText]) == [.checklist: .active])
+        let headingStyle = NSMutableParagraphStyle()
+        headingStyle.headerLevel = 2
+        let heading = NSAttributedString(string: "Heading", attributes: [.paragraphStyle: headingStyle])
+        precondition(SelectionFormatStateReader.states(in: [heading]) == [.heading: .active])
+        print("Native Italic menu routing, mixed selections and observed format states passed.")
     }
 }

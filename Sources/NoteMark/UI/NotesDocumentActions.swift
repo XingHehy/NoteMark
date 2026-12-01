@@ -1,11 +1,10 @@
 import AppKit
 import CoreGraphics
-import CoreText
 import Foundation
 import UniformTypeIdentifiers
 
 enum NotesDocumentAction: Equatable {
-    case copy, text, markdown, pdf
+    case copy, copyMarkdown, text, markdown, pdf
 }
 
 enum NotesDocumentExportError: LocalizedError {
@@ -28,11 +27,16 @@ enum NotesDocumentActions {
             NSPasteboard.general.setString(value, forType: .string)
             return
         }
-        let richText = await copyRichText(from: context)
-            ?? accessibilityRichText(from: context)
+        let richText = action == .text ? nil : await exportRichText(from: context)
         let exportText = richText?.string ?? value
-        if (action == .markdown || action == .pdf) && richText == nil {
+        if action != .text && richText == nil {
             throw NotesDocumentExportError.richTextUnavailable
+        }
+        if action == .copyMarkdown {
+            let content = markdown(value: exportText, richText: richText)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(content, forType: .string)
+            return
         }
         let panel = NSSavePanel()
         panel.level = .floating
@@ -46,7 +50,7 @@ enum NotesDocumentActions {
         case .text: panel.allowedContentTypes = [.plainText]
         case .markdown: panel.allowedContentTypes = [.init(filenameExtension: "md")!]
         case .pdf: panel.allowedContentTypes = [.pdf]
-        case .copy: return
+        case .copy, .copyMarkdown: return
         }
         panel.nameFieldStringValue = safeTitle.isEmpty ? "Note" : safeTitle
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -59,17 +63,21 @@ enum NotesDocumentActions {
             )
         case .pdf:
             try writePDF(richText ?? NSAttributedString(string: value), to: url)
-        case .copy: break
+        case .copy, .copyMarkdown: break
         }
     }
 
-    private static func accessibilityRichText(from context: EditingContext)
-        -> NSAttributedString? {
+    private static func exportRichText(from context: EditingContext) async -> NSAttributedString? {
+        let copied = await copyRichText(from: context)
+        if let copied, containsTable(copied) { return copied }
+
         let value = context.value as NSString
         let length = value.length
         let full = NSRange(location: 0, length: length)
         if let text = AXHelpers.richText(for: full, in: context.element),
-           text.string == context.value { return text }
+           text.string == context.value, copied == nil || containsTable(text) { return text }
+        if let copied { return copied }
+
         for chunkSize in [2048, 512, 128] {
             let combined = NSMutableAttributedString(string: "")
             var offset = 0
@@ -125,18 +133,66 @@ enum NotesDocumentActions {
         }
         guard pasteboard.changeCount != beforeCopy else { return nil }
         copiedChangeCount = pasteboard.changeCount
-        if let data = pasteboard.data(forType: .rtf),
-           let text = NSAttributedString(rtf: data, documentAttributes: nil),
-           !text.string.isEmpty { return text }
-        if let data = pasteboard.data(forType: .rtfd),
-           let text = try? NSAttributedString(data: data,
-                options: [.documentType: NSAttributedString.DocumentType.rtfd],
-                documentAttributes: nil), !text.string.isEmpty { return text }
-        if let data = pasteboard.data(forType: .html),
-           let text = try? NSAttributedString(data: data,
-                options: [.documentType: NSAttributedString.DocumentType.html],
-                documentAttributes: nil), !text.string.isEmpty { return text }
-        return nil
+        return richText(dataForType: { pasteboard.data(forType: $0) })
+    }
+
+    static func richText(dataForType: (NSPasteboard.PasteboardType) -> Data?) -> NSAttributedString? {
+        let formats: [(NSPasteboard.PasteboardType, NSAttributedString.DocumentType)] = [
+            (.rtf, .rtf), (.rtfd, .rtfd), (.html, .html)
+        ]
+        var fallback: NSAttributedString?
+        for (type, documentType) in formats {
+            guard let data = dataForType(type),
+                  let text = try? NSAttributedString(data: data,
+                    options: [.documentType: documentType], documentAttributes: nil),
+                  text.length > 0 else { continue }
+            // A clipboard representation can carry styled text while omitting table cells.
+            if containsTable(text) { return text }
+            if fallback == nil { fallback = text }
+        }
+        return fallback
+    }
+
+    private static func containsTable(_ text: NSAttributedString) -> Bool {
+        var found = false
+        text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { style, _, stop in
+            found = tableCell(in: style as? NSParagraphStyle) != nil
+            if found { stop.pointee = true }
+        }
+        return found
+    }
+
+    private static func tableCell(in paragraph: NSParagraphStyle?) -> NSTextTableBlock? {
+        paragraph?.textBlocks.first { $0 is NSTextTableBlock } as? NSTextTableBlock
+    }
+
+    private struct MarkdownTable {
+        let source: NSTextTable
+        var rows: [Int: [Int: String]] = [:]
+        var rowCount = 0
+
+        mutating func append(_ text: String, in cell: NSTextTableBlock) {
+            rowCount = max(rowCount, cell.startingRow + cell.rowSpan)
+            let content = text.replacingOccurrences(of: "|", with: "\\|")
+                .replacingOccurrences(of: "\u{2028}", with: "<br>")
+                .trimmingCharacters(in: .whitespaces)
+            if let previous = rows[cell.startingRow]?[cell.startingColumn] {
+                rows[cell.startingRow, default: [:]][cell.startingColumn] = previous + "<br>" + content
+            } else {
+                rows[cell.startingRow, default: [:]][cell.startingColumn] = content
+            }
+        }
+
+        var markdown: String {
+            let columns = 0..<source.numberOfColumns
+            func line(_ contents: [String]) -> String {
+                "| " + contents.joined(separator: " | ") + " |"
+            }
+            return (0..<rowCount).flatMap { index in
+                let row = line(columns.map { rows[index]?[$0] ?? "" })
+                return index == 0 ? [row, line(columns.map { _ in "---" })] : [row]
+            }.joined(separator: "\n")
+        }
     }
 
     static func markdown(value: String, richText: NSAttributedString?) -> String {
@@ -146,12 +202,25 @@ enum NotesDocumentActions {
                 .map { ($0.range.location, $0.level) }
         )
         var output: [String] = []
+        var table: MarkdownTable?
+        func flushTable() {
+            guard let current = table else { return }
+            if let last = output.last, !last.isEmpty { output.append("") }
+            output.append(current.markdown)
+            table = nil
+        }
+        let body = value as NSString
         var position = 0
-        for line in value.components(separatedBy: "\n") {
-            let length = (line as NSString).length
-            let paragraph = length > 0 && position < richText.length
-                ? richText.attribute(.paragraphStyle, at: position,
-                                     effectiveRange: nil) as? NSParagraphStyle : nil
+        while position < body.length {
+            var end = 0
+            var contentsEnd = 0
+            body.getParagraphStart(nil, end: &end, contentsEnd: &contentsEnd,
+                                   for: NSRange(location: position, length: 0))
+            let length = contentsEnd - position
+            let line = body.substring(with: NSRange(location: position, length: length))
+            let paragraph = richText.attribute(.paragraphStyle, at: position,
+                                               effectiveRange: nil) as? NSParagraphStyle
+            let cell = tableCell(in: paragraph)
             let list = paragraph?.textLists.last
             let listMarker = list?.marker(forItemNumber: 1) ?? ""
             let checklist = list == nil ? nil : checklistItem(in: line, marker: listMarker)
@@ -161,12 +230,13 @@ enum NotesDocumentActions {
                 let range = NSRange(location: position + contentOffset,
                                     length: length - contentOffset)
                 richText.enumerateAttributes(in: range) { attributes, run, _ in
-                    let content = (value as NSString).substring(with: run)
+                    let content = body.substring(with: run)
                     let traits = fontTraits(attributes)
                     let strike = (attributes[.strikethroughStyle] as? NSNumber)?.intValue ?? 0
                     let marker = strike != 0 ? "~~" : ""
                     let bold = traits.contains(.boldFontMask) ? "**" : ""
-                    let italic = traits.contains(.italicFontMask) ? "_" : ""
+                    let obliqueness = (attributes[.obliqueness] as? NSNumber)?.doubleValue ?? 0
+                    let italic = traits.contains(.italicFontMask) || abs(obliqueness) > 0.001 ? "_" : ""
                     let underline = ((attributes[.underlineStyle] as? NSNumber)?.intValue ?? 0) != 0
                     let opening = marker + bold + italic + (underline ? "<u>" : "")
                     let closing = (underline ? "</u>" : "") + italic + bold + marker
@@ -196,12 +266,25 @@ enum NotesDocumentActions {
                 text = String(repeating: "  ", count: max(0, style.textLists.count - 1))
                     + (content.isEmpty ? prefix.trimmingCharacters(in: .whitespaces)
                                        : prefix + content)
-            } else if let level = headings[position], !line.hasPrefix("# ") {
+            } else if cell == nil, let level = headings[position], !line.hasPrefix("# ") {
                 text = String(repeating: "#", count: level) + " " + text
             }
-            output.append(text)
-            position += length + 1
+            if let cell {
+                if table?.source !== cell.table {
+                    flushTable()
+                    table = MarkdownTable(source: cell.table)
+                }
+                table?.append(text, in: cell)
+            } else {
+                let followsTable = table != nil
+                flushTable()
+                if followsTable && !text.isEmpty { output.append("") }
+                output.append(text)
+            }
+            position = end
         }
+        flushTable()
+        if value.last?.isNewline == true { output.append("") }
         return output.joined(separator: "\n")
     }
 
@@ -260,21 +343,30 @@ enum NotesDocumentActions {
                 ?? NSFont.systemFont(ofSize: size.doubleValue)
             printable.addAttribute(.font, value: resolved, range: range)
         }
-        let framesetter = CTFramesetterCreateWithAttributedString(printable as CFAttributedString)
         let body = CGRect(x: 48, y: 48, width: page.width - 96, height: page.height - 96)
-        let path = CGPath(rect: body, transform: nil)
+        let storage = NSTextStorage(attributedString: printable)
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
         var offset = 0
         repeat {
-            let frame = CTFramesetterCreateFrame(
-                framesetter, CFRange(location: offset, length: 0), path, nil
-            )
-            let visible = CTFrameGetVisibleStringRange(frame)
+            let container = NSTextContainer(size: body.size)
+            container.lineFragmentPadding = 0
+            layout.addTextContainer(container)
+            let glyphs = layout.glyphRange(for: container)
             pdf.beginPDFPage(nil)
-            CTFrameDraw(frame, pdf)
+            pdf.saveGState()
+            pdf.translateBy(x: body.minX, y: body.maxY)
+            pdf.scaleBy(x: 1, y: -1)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: true)
+            layout.drawBackground(forGlyphRange: glyphs, at: .zero)
+            layout.drawGlyphs(forGlyphRange: glyphs, at: .zero)
+            NSGraphicsContext.restoreGraphicsState()
+            pdf.restoreGState()
             pdf.endPDFPage()
-            guard visible.length > 0 else { break }
-            offset += visible.length
-        } while offset < content.length
+            guard NSMaxRange(glyphs) > offset else { break }
+            offset = NSMaxRange(glyphs)
+        } while offset < layout.numberOfGlyphs
         pdf.closePDF()
     }
 }

@@ -189,6 +189,7 @@
 "overlay.outline" = "目录";
 "overlay.more" = "更多";
 "overlay.copy" = "复制";
+"overlay.copyMarkdown" = "复制 Markdown";
 "overlay.exportText" = "导出 TXT";
 "overlay.exportMarkdown" = "导出 Markdown";
 "overlay.exportPDF" = "导出 PDF";
@@ -215,6 +216,7 @@
 "overlay.outline.empty" = "这篇备忘录还没有文字。";
 "overlay.bold" = "加粗";
 "overlay.italic" = "斜体";
+"overlay.formatMixed" = "部分选中文字已应用";
 "overlay.underline" = "下划线";
 "overlay.quote" = "引用";
 "overlay.list" = "项目符号列表";

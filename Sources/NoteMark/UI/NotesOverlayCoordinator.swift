@@ -3,27 +3,6 @@ import Combine
 import CoreGraphics
 import SwiftUI
 
-private extension SelectionPaletteAction {
-    var selectionShortcut: (CGKeyCode, CGEventFlags)? {
-        switch self {
-        case .bold: (0x0B, .maskCommand)
-        case .italic: (0x22, .maskCommand)
-        case .underline: (0x20, .maskCommand)
-        case .title: FormattingCommand.title.shortcut
-        case .heading: FormattingCommand.heading.shortcut
-        case .subheading: FormattingCommand.subheading.shortcut
-        case .body: (0x0B, [.maskCommand, .maskShift])
-        case .monostyled: FormattingCommand.monostyled.shortcut
-        case .bulletedList: FormattingCommand.bulletedList.shortcut
-        case .dashedList: FormattingCommand.dashedList.shortcut
-        case .numberedList: FormattingCommand.numberedList.shortcut
-        case .checklist: FormattingCommand.checklist.shortcut
-        case .quote: FormattingCommand.quote.shortcut
-        default: nil
-        }
-    }
-}
-
 @MainActor
 private final class SelectionResultSession {
     let context: EditingContext
@@ -64,6 +43,9 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
     var isApplyingSelectionFormat: Bool { applyingSelectionFont }
     private var chat = AIChatModel()
     private var lastSelectionContext: EditingContext?
+    private let selectionFormats = NotesSelectionFormats()
+    private var selectionFormatTask: Task<Void, Never>?
+    private var nextSelectionFormatRead: TimeInterval = 0
 
     var chatIsVisible: Bool {
         chatWindow?.isVisible == true || quickOpenWindow?.isVisible == true ||
@@ -105,6 +87,7 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
             }
         } else {
             selectionPanel?.orderOut(nil)
+            if lastSelectionContext != nil { invalidateSelectionFormats(clear: true) }
             lastSelectionContext = nil
             hideSelectionResult()
         }
@@ -121,6 +104,7 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
             (frontmost != "com.apple.Notes" && frontmost != Bundle.main.bundleIdentifier)) {
             closeMiniAsk()
         }
+        invalidateSelectionFormats(clear: true)
         lastSelectionContext = nil
         currentContext = nil
     }
@@ -171,9 +155,11 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
             selectionChanged = true
         }
         if selectionPanel == nil || selectionChanged {
+            invalidateSelectionFormats(clear: true)
             selectionPanel?.orderOut(nil)
             let panel = makePanel(size: size)
             panel.contentView = NSHostingView(rootView: NotesSelectionPalette(
+                formats: selectionFormats,
                 language: model?.language ?? .system,
                 format: { [weak self] action in self?.apply(action, to: context) },
                 ai: { [weak self] action in
@@ -200,6 +186,35 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
         let origin = boundedOrigin(proposed, size: size, bounds: bounds)
         panel.setFrameOrigin(origin)
         if !panel.isVisible { panel.orderFrontRegardless() }
+        refreshSelectionFormats(for: context)
+    }
+
+    private func invalidateSelectionFormats(clear: Bool) {
+        selectionFormatTask?.cancel()
+        selectionFormatTask = nil
+        nextSelectionFormatRead = 0
+        if clear, !selectionFormats.states.isEmpty { selectionFormats.states = [:] }
+    }
+
+    private func refreshSelectionFormats(for context: EditingContext) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard selectionFormatTask == nil, now >= nextSelectionFormatRead else { return }
+        nextSelectionFormatRead = now + 0.45
+        let request = SelectionFormatSamples.Request(
+            element: context.element, range: context.selectedRange, text: context.selectedText
+        )
+        selectionFormatTask = Task { [weak self] in
+            // Selecting by drag can produce several ranges in quick succession.
+            try? await Task.sleep(for: .milliseconds(65))
+            guard !Task.isCancelled else { return }
+            let samples = await Task.detached(priority: .userInitiated) { request.read() }.value
+            guard !Task.isCancelled, let self else { return }
+            self.selectionFormatTask = nil
+            guard let current = self.lastSelectionContext, self.sameSelection(current, context),
+                  self.selectionPanel?.isVisible == true else { return }
+            let states = SelectionFormatStateReader.states(in: samples.values)
+            if states != self.selectionFormats.states { self.selectionFormats.states = states }
+        }
     }
 
     private func toggleOutline() {
@@ -571,33 +586,76 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
 
     private func apply(_ action: SelectionPaletteAction, to context: EditingContext) {
         selectionPanel?.orderOut(nil)
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == context.pid else { return }
-        if [.italic, .underline, .highlight, .strikethrough].contains(action),
-           let style = NotesHighlightAction.Style(rawValue: action.rawValue) {
+        invalidateSelectionFormats(clear: false)
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == context.pid else {
+            if action == .italic { model?.recordSelectionFormattingResult("italic: Notes is no longer active") }
+            return
+        }
+        if let style = NotesHighlightAction.Style(rawValue: action.rawValue) {
             guard !applyingSelectionFont else { return }
             applyingSelectionFont = true
             Task {
                 defer { applyingSelectionFont = false }
-                let report = await NotesHighlightAction.perform(
-                    style,
-                    to: context.element, pid: context.pid,
-                    range: context.selectedRange, selectedText: context.selectedText
-                )
+                let report: NotesHighlightAction.Report
+                if style == .italic, let ranges = partialItalicRanges(in: context) {
+                    report = await clearPartialItalic(ranges, in: context)
+                } else {
+                    report = await NotesHighlightAction.perform(
+                        style, to: context.element, pid: context.pid,
+                        range: context.selectedRange, selectedText: context.selectedText
+                    )
+                }
                 model?.recordSelectionFormattingResult(report.detail)
             }
             return
         }
         guard AXHelpers.attribute(kAXValueAttribute, of: context.element) as? String == context.value else { return }
-        _ = AXUIElementSetAttributeValue(context.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        guard AXHelpers.setSelectedRange(context.selectedRange, in: context.element) else { return }
-        guard let (key, flags) = action.selectionShortcut,
-              let source = CGEventSource(stateID: .hidSystemState) else { return }
-        guard let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { return }
-        down.flags = flags
-        up.flags = flags
-        down.postToPid(context.pid)
-        up.postToPid(context.pid)
+        if selectedRange(in: context) != context.selectedRange {
+            _ = AXUIElementSetAttributeValue(context.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            guard AXHelpers.setSelectedRange(context.selectedRange, in: context.element),
+                  selectedRange(in: context) == context.selectedRange else { return }
+        }
+        guard let events = action.selectionKeyEvents(source: CGEventSource(stateID: .hidSystemState)) else { return }
+        events.down.postToPid(context.pid)
+        events.up.postToPid(context.pid)
+    }
+
+    private func selectedRange(in context: EditingContext) -> NSRange? {
+        AXHelpers.range(AXHelpers.attribute(kAXSelectedTextRangeAttribute, of: context.element))
+    }
+
+    private func partialItalicRanges(in context: EditingContext) -> [NSRange]? {
+        _ = AXUIElementSetMessagingTimeout(context.element, 0.08)
+        defer { _ = AXUIElementSetMessagingTimeout(context.element, 0) }
+        let text = AXHelpers.attributedString(for: context.selectedRange, in: context.element)
+        return SelectionItalicStyle.partialRanges(
+            selection: context.selectedRange, selectedText: context.selectedText, richText: text
+        )
+    }
+
+    private func clearPartialItalic(_ ranges: [NSRange], in context: EditingContext)
+        async -> NotesHighlightAction.Report {
+        var current = context.selectedRange
+        func selectionIsCurrent() -> Bool {
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == context.pid &&
+                AXHelpers.attribute(kAXValueAttribute, of: context.element) as? String == context.value &&
+                selectedRange(in: context) == current
+        }
+        defer {
+            if selectionIsCurrent() { _ = AXHelpers.setSelectedRange(context.selectedRange, in: context.element) }
+        }
+        for range in ranges {
+            guard selectionIsCurrent() else {
+                return .init(applied: false, detail: "italic: selection changed during removal")
+            }
+            current = range
+            let report = await NotesHighlightAction.perform(
+                .italic, to: context.element, pid: context.pid, range: range,
+                selectedText: (context.value as NSString).substring(with: range)
+            )
+            if !report.applied { return report }
+        }
+        return .init(applied: true, detail: "italic: cleared the italic runs through the native menu")
     }
 
     private func makePanel(size: NSSize) -> NSPanel {
@@ -610,6 +668,7 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
+        panel.acceptsMouseMovedEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         return panel
     }
@@ -646,6 +705,81 @@ private final class MiniAskPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+@MainActor
+private final class NotesSelectionFormats: ObservableObject {
+    @Published var states: [SelectionPaletteAction: SelectionFormatState] = [:]
+}
+
+private struct FloatingPanelButtonStyle: ButtonStyle {
+    var background: Color = .clear
+    var formatState: SelectionFormatState?
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(FloatingPanelButtonFeedback(
+            background: background, isPressed: configuration.isPressed, formatState: formatState
+        ))
+    }
+}
+
+private struct FloatingPanelButtonFeedback: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+    let background: Color
+    let isPressed: Bool
+    var formatState: SelectionFormatState?
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7)
+        content
+            .background {
+                shape.fill(background)
+                    .overlay { shape.fill(Color.primary.opacity(isPressed ? 0.18 : isHovered ? 0.09 : 0)) }
+                    .overlay {
+                        if let formatState {
+                            shape.strokeBorder(Color.accentColor.opacity(0.65),
+                                               style: StrokeStyle(lineWidth: 1, dash: formatState == .mixed ? [2, 2] : []))
+                        }
+                    }
+            }
+            .background { FloatingPanelHoverTracking { isHovered = $0 } }
+            .scaleEffect(reduceMotion ? 1 : isPressed ? 0.94 : 1)
+            .contentShape(Rectangle())
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+            .animation(reduceMotion || isPressed ? nil : .easeOut(duration: 0.12), value: isPressed)
+    }
+}
+
+private struct FloatingPanelHoverTracking: NSViewRepresentable {
+    let onHover: (Bool) -> Void
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        view.onHover = onHover
+        return view
+    }
+
+    func updateNSView(_ view: TrackingView, context: Context) {
+        view.onHover = onHover
+    }
+
+    final class TrackingView: NSView {
+        var onHover: ((Bool) -> Void)?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            for area in trackingAreas { removeTrackingArea(area) }
+            // The floating panel can receive hover while Notes remains the active app.
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [
+                .mouseEnteredAndExited, .activeAlways, .inVisibleRect
+            ], owner: self, userInfo: nil))
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func mouseEntered(with event: NSEvent) { onHover?(true) }
+        override func mouseExited(with event: NSEvent) { onHover?(false) }
+    }
+}
+
 private struct NotesCornerToolbar: View {
     let language: AppLanguage
     let outline: () -> Void
@@ -658,16 +792,19 @@ private struct NotesCornerToolbar: View {
                 Image(systemName: "list.bullet.indent")
                     .frame(width: 40, height: 32)
             }
+            .buttonStyle(FloatingPanelButtonStyle())
             .help(tr("overlay.outline"))
             .accessibilityLabel(tr("overlay.outline"))
             Button(action: ai) {
                 Image(systemName: "sparkles")
                     .frame(width: 40, height: 32)
             }
+            .buttonStyle(FloatingPanelButtonStyle())
             .help("AI")
             .accessibilityLabel("AI")
             Menu {
                 Button(tr("overlay.copy")) { documentAction(.copy) }
+                Button(tr("overlay.copyMarkdown")) { documentAction(.copyMarkdown) }
                 Divider()
                 Button(tr("overlay.exportText")) { documentAction(.text) }
                 Button(tr("overlay.exportMarkdown")) { documentAction(.markdown) }
@@ -675,6 +812,7 @@ private struct NotesCornerToolbar: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .frame(width: 32, height: 32)
+                    .modifier(FloatingPanelButtonFeedback(background: .clear, isPressed: false))
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -683,7 +821,6 @@ private struct NotesCornerToolbar: View {
         }
         .font(.system(size: 17, weight: .regular))
         .foregroundStyle(Color.primary.opacity(0.65))
-        .buttonStyle(.plain)
         .padding(5)
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.94), in: Capsule())
         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.07)))
@@ -695,6 +832,7 @@ private struct NotesCornerToolbar: View {
 
 private struct NotesSelectionPalette: View {
     @ObservedObject private var configuration = SelectionPaletteConfiguration.shared
+    @ObservedObject var formats: NotesSelectionFormats
     let language: AppLanguage
     let format: (SelectionPaletteAction) -> Void
     let ai: (SelectionPaletteAction) -> Void
@@ -722,7 +860,13 @@ private struct NotesSelectionPalette: View {
     }
 
     private func actionButton(_ item: SelectionPaletteAction, width: CGFloat) -> some View {
-        Button {
+        let state = formats.states[item]
+        let background = switch state {
+        case .active: Color.accentColor.opacity(0.24)
+        case .mixed: Color.accentColor.opacity(0.10)
+        case nil: item == .ask ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)
+        }
+        return Button {
             if item.isFormat { format(item) } else { ai(item) }
         } label: {
             Group {
@@ -742,11 +886,11 @@ private struct NotesSelectionPalette: View {
                        height: SelectionPaletteLayout.buttonHeight)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .background(item == .ask ? Color.accentColor.opacity(0.18)
-                    : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
+        .buttonStyle(FloatingPanelButtonStyle(background: background, formatState: state))
         .help(tr(item.titleKey))
         .accessibilityLabel(tr(item.titleKey))
+        .accessibilityAddTraits(state == .active ? .isSelected : [])
+        .accessibilityValue(state == .mixed ? tr("overlay.formatMixed") : "")
     }
 
     private func tr(_ key: String) -> String { L10n.tr(key, language: language) }
@@ -777,7 +921,7 @@ private struct SelectionAIResultView: View {
                     Image(systemName: "xmark")
                         .frame(width: 22, height: 22)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FloatingPanelButtonStyle())
                 .foregroundStyle(.secondary)
             }
             Divider()
