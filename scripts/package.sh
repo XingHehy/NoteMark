@@ -40,9 +40,6 @@ if [[ "${mode}" != "--test" ]]; then
     }
 
     if [[ "${mode}" == "--publish" || "${mode}" == "--replace" ]]; then
-        if [[ "${mode}" == "--publish" ]]; then
-            command -v gh >/dev/null || { print -u2 "Install and sign in to GitHub CLI first."; exit 1; }
-        fi
         git -C "${public_dir}" rev-parse --verify HEAD >/dev/null || {
             print -u2 "Commit and push the public readmes and CHANGELOG first."
             exit 1
@@ -63,9 +60,8 @@ if [[ "${mode}" != "--test" ]]; then
             print -u2 "Push the public main branch before creating a release."
             exit 1
         }
-        if [[ "${mode}" == "--publish" ]] && gh release view "${tag}" --repo "${public_repo}" >/dev/null 2>&1; then
-            print -u2 "Release ${tag} already exists; refusing to overwrite it."
-            exit 1
+        if [[ "${mode}" == "--publish" ]]; then
+            python3 scripts/replace-release.py --check-missing "${public_repo}" "${tag}"
         fi
     fi
 fi
@@ -154,9 +150,8 @@ print "Archive: ${zip_path}"
 print "SHA-256: ${checksum_path}"
 
 if [[ "${mode}" == "--publish" ]]; then
-    gh release create "${tag}" "${zip_path}" "${checksum_path}" \
-        --repo "${public_repo}" --title "NoteMark ${tag}" \
-        --notes-file "${public_dir}/CHANGELOG.md"
+    python3 scripts/replace-release.py --create "${public_repo}" "${tag}" \
+        "${zip_path}" "${checksum_path}" "${public_dir}/CHANGELOG.md"
 fi
 
 if [[ "${mode}" == "--replace" ]]; then

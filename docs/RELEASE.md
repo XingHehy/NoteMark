@@ -58,7 +58,7 @@ git -C NoteMark-APP push origin main
 
 ## 6. 打包并发布正式 Release
 
-1. 执行正式发布命令（需提前安装并登录 GitHub CLI `gh`）：
+1. 执行正式发布命令（自动复用本机 Git 的 GitHub 凭据，无需安装 `gh`）：
    ```sh
    zsh scripts/package.sh --publish
    ```

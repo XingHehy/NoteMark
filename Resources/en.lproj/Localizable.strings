@@ -86,10 +86,16 @@
 "update.title" = "NoteMark Update";
 "update.versionPair" = "Current %@ · Latest %@";
 "update.releaseNotes" = "What's new";
-"update.installHelp" = "After downloading the ZIP, quit NoteMark and replace the app in Applications with the unzipped copy.";
+"update.installHelp" = "NoteMark can download, verify, replace the installed app, and restart automatically.";
 "update.later" = "Later";
 "update.download" = "Download Update";
 "update.openRelease" = "View Release";
+"update.installAndRestart" = "Update & Restart";
+"update.downloading" = "Downloading update…";
+"update.downloadingPercent" = "Downloading update… %d%%";
+"update.verifying" = "Verifying update package…";
+"update.installing" = "Replacing app and restarting…";
+"update.cancel" = "Cancel";
 "ai.settings.help" = "Add OpenAI-compatible providers and models. Requests go to the selected provider; keys stay in your Mac keychain.";
 "ai.settings.empty" = "No providers yet";
 "ai.settings.empty.help" = "Add a provider, then enter the models it supports.";

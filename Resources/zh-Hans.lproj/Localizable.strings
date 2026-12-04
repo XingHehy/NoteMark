@@ -86,10 +86,16 @@
 "update.title" = "NoteMark 更新";
 "update.versionPair" = "当前版本 %@ · 最新版本 %@";
 "update.releaseNotes" = "更新内容";
-"update.installHelp" = "下载 ZIP 后，退出 NoteMark，将解压出的应用替换到“应用程序”文件夹。";
+"update.installHelp" = "NoteMark 支持在线下载、校验并自动退出替换当前应用后重启。";
 "update.later" = "稍后";
 "update.download" = "下载更新";
 "update.openRelease" = "查看 Release";
+"update.installAndRestart" = "下载并自动更新";
+"update.downloading" = "正在下载更新…";
+"update.downloadingPercent" = "正在下载更新… %d%%";
+"update.verifying" = "正在校验安装包…";
+"update.installing" = "正在替换应用并重启…";
+"update.cancel" = "取消";
 "ai.settings.help" = "添加 OpenAI 兼容提供商及模型。请求会发送到所选提供商；密钥保存在本机钥匙串。";
 "ai.settings.empty" = "还没有提供商";
 "ai.settings.empty.help" = "添加提供商后，再填写它支持的模型。";

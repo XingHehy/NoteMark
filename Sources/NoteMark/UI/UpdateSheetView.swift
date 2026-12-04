@@ -37,17 +37,75 @@ struct UpdateSheetView: View {
                 .background(Color(nsColor: .controlBackgroundColor),
                             in: RoundedRectangle(cornerRadius: 12))
 
-                Text(tr("update.installHelp"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                switch updates.installState {
+                case .idle:
+                    Text(tr("update.installHelp"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                case .downloading(let progress):
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let progress {
+                            ProgressView(value: progress)
+                            Text(String(format: tr("update.downloadingPercent"), Int((progress * 100).rounded())))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(tr("update.downloading"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                case .verifying:
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(tr("update.verifying"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                case .installing:
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(tr("update.installing"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                case .failed(let message):
+                    Text(message)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.red)
+                }
 
                 HStack {
-                    Spacer()
-                    Button(tr("update.later")) { dismiss() }
-                    Button(tr(release.downloadURL == nil ? "update.openRelease" : "update.download")) {
-                        NSWorkspace.shared.open(release.downloadURL ?? release.htmlURL)
+                    if !updates.installState.isBusy, release.downloadURL != nil {
+                        Button(tr("update.openRelease")) {
+                            NSWorkspace.shared.open(release.htmlURL)
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
+                    Spacer()
+                    if updates.installState.isBusy {
+                        Button(tr("update.cancel")) {
+                            updates.cancelUpdate()
+                        }
+                        .disabled({
+                            if case .downloading = updates.installState { return false }
+                            return true
+                        }())
+                    } else {
+                        Button(tr("update.later")) { dismiss() }
+                        if release.downloadURL != nil {
+                            Button(tr("update.installAndRestart")) {
+                                updates.startUpdate(for: release)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        } else {
+                            Button(tr("update.openRelease")) {
+                                NSWorkspace.shared.open(release.htmlURL)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
                 }
             } else {
                 Text(tr("update.upToDate"))
