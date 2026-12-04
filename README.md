@@ -12,7 +12,7 @@ NoteMark 是 macOS 菜单栏应用，在 Apple 备忘录的原生编辑器中工
 
 **当前发布包使用本地自签名证书，未使用 Developer ID 签名或经过 Apple 公证。** 从 GitHub 下载后，macOS 可能阻止首次打开。确认文件来自本仓库后，可参考 [Apple 的“仍要打开”说明](https://support.apple.com/en-gb/102445)。希望避免使用此安装方式，也可以按下文从源码构建。未来的公开分发包应使用 Developer ID 签名并提交公证。[Apple 的分发说明](https://developer.apple.com/macos/distribution/)
 
-应用包和 zip 只作为 GitHub Release 附件，不放入 `NoteMark-APP/` 或公开仓库的 Git 历史。私有源码仓库使用 `zsh scripts/release.sh --prepare` 生成附件；公开仓库的中文 `README.md`、英文 `README-en.md`、`CHANGELOG.md` 与 `preview/` 截图准备好并推送后，运行 `zsh scripts/release.sh --publish` 创建 Release（需要安装并登录 GitHub CLI）。
+应用包和 zip 只作为 GitHub Release 附件，不放入 `NoteMark-APP/` 或公开仓库的 Git 历史。私有源码仓库使用 `zsh scripts/package.sh --release` 生成附件；公开仓库的中文 `README.md`、英文 `README-en.md`、`CHANGELOG.md` 与 `preview/` 截图准备好并推送后，运行 `zsh scripts/package.sh --publish` 创建 Release（需要安装并登录 GitHub CLI）。
 
 ## 功能
 
@@ -49,7 +49,7 @@ AI 功能需要你自行配置兼容 OpenAI Chat Completions 的 API 地址、�
 需要 macOS 14+、Swift 6 和 Apple Command Line Tools。构建脚本默认使用本机的 `NoteMark Local Development` 签名身份：
 
 ```sh
-NOTEMARK_CODESIGN_IDENTITY="NoteMark Local Development" zsh scripts/build-app.sh
+NOTEMARK_CODESIGN_IDENTITY="NoteMark Local Development" zsh scripts/package.sh
 ```
 
 应用生成于 `.build/NoteMark.app`。若没有这个本地证书，先阅读[签名设置](docs/SIGNING.md)。构建不会自动启动应用。
@@ -57,6 +57,7 @@ NOTEMARK_CODESIGN_IDENTITY="NoteMark Local Development" zsh scripts/build-app.sh
 ## 文档
 
 - [更新日志](CHANGELOG.md)
+- [发布流程](docs/RELEASE.md)
 - [Markdown 写法与支持状态](docs/MARKDOWN-SYNTAX.md)
 - [签名设置](docs/SIGNING.md)
 

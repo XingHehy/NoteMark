@@ -7,6 +7,7 @@ swiftc -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
     -module-cache-path .build/clang-cache \
     -o .build/tests/notes-document-export-smoke \
     Sources/NoteMark/Accessibility/AXHelpers.swift \
+    Sources/NoteMark/Accessibility/NotesTableSelection.swift \
     Sources/NoteMark/Accessibility/EditingContext.swift \
     Sources/NoteMark/UI/NotesOutline.swift \
     Sources/NoteMark/UI/NotesDocumentActions.swift \

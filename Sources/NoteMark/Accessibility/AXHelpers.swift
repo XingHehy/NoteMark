@@ -4,11 +4,13 @@ import Foundation
 
 enum AXHelpers {
     static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
+        attributeResult(name, of: element).value
+    }
+
+    static func attributeResult(_ name: String, of element: AXUIElement) -> (value: CFTypeRef?, error: AXError) {
         var result: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success else {
-            return nil
-        }
-        return result
+        let error = AXUIElementCopyAttributeValue(element, name as CFString, &result)
+        return (error == .success ? result : nil, error)
     }
 
     static func range(_ value: CFTypeRef?) -> NSRange? {
@@ -20,6 +22,33 @@ enum AXHelpers {
             return nil
         }
         return NSRange(location: range.location, length: range.length)
+    }
+
+    static func selectedRange(of element: AXUIElement) -> NSRange? {
+        let range = range(attribute(kAXSelectedTextRangeAttribute, of: element))
+        if let range, range.length > 0 { return range }
+        guard let markers = attribute("AXSelectedTextMarkerRange", of: element) else {
+            return range
+        }
+        var result: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(
+            element, "AXRangeForTextMarkerRange" as CFString, markers, &result
+        ) == .success else { return range }
+        return Self.range(result) ?? range
+    }
+
+    static func selectionBounds(for range: NSRange, in element: AXUIElement) -> CGRect? {
+        let bounds = bounds(for: range, in: element)
+        if let bounds, !bounds.isEmpty { return bounds }
+        guard range.length > 0, selectedRange(of: element) == range,
+              let markers = attribute("AXSelectedTextMarkerRange", of: element) else { return bounds }
+        var result: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(
+            element, "AXBoundsForTextMarkerRange" as CFString, markers, &result
+        ) == .success, let result, CFGetTypeID(result) == AXValueGetTypeID() else { return bounds }
+        var rect = CGRect.zero
+        guard AXValueGetValue(result as! AXValue, .cgRect, &rect) else { return bounds }
+        return rect
     }
 
     static func rect(of element: AXUIElement) -> CGRect? {

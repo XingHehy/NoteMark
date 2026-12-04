@@ -10,6 +10,8 @@ if [[ -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]]; then
 fi
 
 swiftc -sdk "${sdk}" -target arm64-apple-macos14.0 \
+    Sources/NoteMark/Accessibility/AXHelpers.swift \
+    Sources/NoteMark/Accessibility/NotesTableSelection.swift \
     Sources/NoteMark/Accessibility/EditingContext.swift \
     Sources/NoteMark/Formatting/FormattingCommand.swift \
     Sources/NoteMark/Markdown/MarkdownTrigger.swift \

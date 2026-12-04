@@ -65,14 +65,16 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
         }
         currentContext = context
         toolbarContext = context
-        if let editorRect = context.elementRect, editorRect.width > 250,
-           editorRect.height > 120 {
+        if let editorRect = context.isInTableCell ? context.windowRect : context.elementRect {
             showToolbar(at: editorRect, windowRect: context.windowRect)
         } else {
             toolbarPanel?.orderOut(nil)
         }
 
-        if context.selectedRange.length > 0, let selectionRect = context.selectionRect,
+        if let table = context.tableSelection {
+            showSelectionPalette(at: table.bounds, context: context)
+            hideSelectionResult()
+        } else if context.selectedRange.length > 0, let selectionRect = context.selectionRect,
            selectionRect.width > 0, selectionRect.height > 0 {
             showSelectionPalette(at: selectionRect, context: context)
             if let matching = selectionResults.last(where: {
@@ -109,6 +111,15 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
         currentContext = nil
     }
 
+    func handleNotesTerminated() {
+        hideFloatingPanels()
+        toolbarContext = nil
+        if miniPanel?.isVisible == true { closeMiniAsk() }
+        for session in selectionResults { session.panel.orderOut(nil) }
+        selectionResults.removeAll()
+        selectionResultPanel = nil
+    }
+
     private func showToolbar(at rect: CGRect, windowRect: CGRect?) {
         let size = NSSize(width: 136, height: 44)
         if toolbarPanel == nil {
@@ -142,12 +153,12 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
     }
 
     private func showSelectionPalette(at rect: CGRect, context: EditingContext) {
-        let configuration = SelectionPaletteConfiguration.shared
-        guard configuration.rows.contains(where: { !$0.isEmpty }) else {
+        let rows = SelectionPaletteConfiguration.shared.rows
+        guard rows.contains(where: { !$0.isEmpty }) else {
             selectionPanel?.orderOut(nil)
             return
         }
-        let size = SelectionPaletteLayout.panelSize(rows: configuration.rows)
+        let size = SelectionPaletteLayout.panelSize(rows: rows)
         let selectionChanged: Bool
         if let previous = lastSelectionContext {
             selectionChanged = !sameSelection(previous, context)
@@ -160,6 +171,8 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
             let panel = makePanel(size: size)
             panel.contentView = NSHostingView(rootView: NotesSelectionPalette(
                 formats: selectionFormats,
+                isInTableCell: context.isInTableCell || context.tableSelection != nil,
+                isTableBlock: context.tableSelection != nil,
                 language: model?.language ?? .system,
                 format: { [weak self] action in self?.apply(action, to: context) },
                 ai: { [weak self] action in
@@ -186,7 +199,7 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
         let origin = boundedOrigin(proposed, size: size, bounds: bounds)
         panel.setFrameOrigin(origin)
         if !panel.isVisible { panel.orderFrontRegardless() }
-        refreshSelectionFormats(for: context)
+        if context.tableSelection == nil { refreshSelectionFormats(for: context) }
     }
 
     private func invalidateSelectionFormats(clear: Bool) {
@@ -201,7 +214,8 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
         guard selectionFormatTask == nil, now >= nextSelectionFormatRead else { return }
         nextSelectionFormatRead = now + 0.45
         let request = SelectionFormatSamples.Request(
-            element: context.element, range: context.selectedRange, text: context.selectedText
+            element: context.element, range: context.selectedRange, text: context.selectedText,
+            includeRTF: !context.isInTableCell && context.tableSelection == nil
         )
         selectionFormatTask = Task { [weak self] in
             // Selecting by drag can produce several ranges in quick succession.
@@ -222,7 +236,9 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
             outlinePanel?.orderOut(nil)
             return
         }
-        guard let context = currentContext, let toolbar = toolbarPanel else { return }
+        guard let currentContext,
+              let context = NotesContextMonitor().documentContext(for: currentContext),
+              let toolbar = toolbarPanel else { return }
         let entries = NotesOutline.entries(in: context)
         let size = NSSize(width: 300, height: 330)
         let panel = makePanel(size: size)
@@ -230,7 +246,9 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
             entries: entries,
             language: model?.language ?? .system,
             select: { [weak self] entry in
-                guard let self, let current = self.currentContext else { return }
+                guard let self, let active = self.currentContext,
+                      let current = NotesContextMonitor().documentContext(for: active),
+                      self.sameEditor(context, current), context.value == current.value else { return }
                 _ = AXHelpers.setSelectedRange(
                     NSRange(location: entry.range.location, length: 0), in: current.element
                 )
@@ -254,6 +272,7 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
 
     private func sameSelection(_ lhs: EditingContext, _ rhs: EditingContext) -> Bool {
         sameEditor(lhs, rhs) &&
+            lhs.tableSelection == rhs.tableSelection &&
             lhs.value == rhs.value && lhs.selectedRange == rhs.selectedRange &&
             lhs.selectedText == rhs.selectedText
     }
@@ -550,7 +569,7 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
     }
 
     private func performDocumentAction(_ action: NotesDocumentAction) {
-        guard let context = toolbarContext else { return }
+        guard let toolbarContext else { return }
         exporting = true
         toolbarPanel?.orderOut(nil)
         selectionPanel?.orderOut(nil)
@@ -562,6 +581,9 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
         Task { @MainActor in
             defer { exporting = false }
             do {
+                guard let context = NotesContextMonitor().documentContext(for: toolbarContext) else {
+                    throw NotesDocumentExportError.richTextUnavailable
+                }
                 try await NotesDocumentActions.perform(action, context: context)
             } catch {
                 let alert = NSAlert()
@@ -585,24 +607,64 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
     }
 
     private func apply(_ action: SelectionPaletteAction, to context: EditingContext) {
+        if context.isInTableCell || context.tableSelection != nil {
+            guard !applyingSelectionFont,
+                  NotesSelectionPalette.tableFormats.contains(action),
+                  context.tableSelection == nil || action != .highlight,
+                  case .editing(let current) = NotesContextMonitor().snapshot(),
+                  sameSelection(current, context) else { return }
+            invalidateSelectionFormats(clear: false)
+            nextSelectionFormatRead = ProcessInfo.processInfo.systemUptime + 0.65
+            applyingSelectionFont = true
+            let pid = context.pid
+            Task { @MainActor in
+                defer { applyingSelectionFont = false }
+                if action == .bold {
+                    let sentMenu = await Task.detached(priority: .userInitiated) {
+                        NotesHighlightAction.applyToTableSelection(.bold, pid: pid)
+                    }.value
+                    if sentMenu {
+                        model?.recordSelectionFormattingResult("bold: native command sent")
+                    } else if let events = action.selectionKeyEvents(source: CGEventSource(stateID: .hidSystemState)) {
+                        events.down.postToPid(pid)
+                        events.up.postToPid(pid)
+                        model?.recordSelectionFormattingResult("bold: shortcut fallback sent")
+                    } else {
+                        model?.recordSelectionFormattingResult("bold: Notes menu command unavailable for this selection")
+                    }
+                    try? await Task.sleep(for: .milliseconds(200))
+                    return
+                }
+                guard let style = NotesHighlightAction.Style(rawValue: action.rawValue) else { return }
+                let sent = await Task.detached(priority: .userInitiated) {
+                    NotesHighlightAction.applyToTableSelection(style, pid: pid)
+                }.value
+                model?.recordSelectionFormattingResult(sent
+                    ? "\(style.rawValue): native command sent"
+                    : "\(style.rawValue): Notes menu command unavailable for this selection")
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            return
+        }
         selectionPanel?.orderOut(nil)
         invalidateSelectionFormats(clear: false)
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == context.pid else {
             if action == .italic { model?.recordSelectionFormattingResult("italic: Notes is no longer active") }
             return
         }
-        if let style = NotesHighlightAction.Style(rawValue: action.rawValue) {
+        if action.selectionShortcut == nil, let style = NotesHighlightAction.Style(rawValue: action.rawValue) {
             guard !applyingSelectionFont else { return }
             applyingSelectionFont = true
             Task {
                 defer { applyingSelectionFont = false }
                 let report: NotesHighlightAction.Report
-                if style == .italic, let ranges = partialItalicRanges(in: context) {
+                if !context.isInTableCell, style == .italic, let ranges = partialItalicRanges(in: context) {
                     report = await clearPartialItalic(ranges, in: context)
                 } else {
                     report = await NotesHighlightAction.perform(
                         style, to: context.element, pid: context.pid,
-                        range: context.selectedRange, selectedText: context.selectedText
+                        range: context.selectedRange, selectedText: context.selectedText,
+                        preserveTableFocus: context.isInTableCell
                     )
                 }
                 model?.recordSelectionFormattingResult(report.detail)
@@ -611,6 +673,7 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
         }
         guard AXHelpers.attribute(kAXValueAttribute, of: context.element) as? String == context.value else { return }
         if selectedRange(in: context) != context.selectedRange {
+            guard !context.isInTableCell else { return }
             _ = AXUIElementSetAttributeValue(context.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             guard AXHelpers.setSelectedRange(context.selectedRange, in: context.element),
                   selectedRange(in: context) == context.selectedRange else { return }
@@ -621,7 +684,7 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
     }
 
     private func selectedRange(in context: EditingContext) -> NSRange? {
-        AXHelpers.range(AXHelpers.attribute(kAXSelectedTextRangeAttribute, of: context.element))
+        AXHelpers.selectedRange(of: context.element)
     }
 
     private func partialItalicRanges(in context: EditingContext) -> [NSRange]? {
@@ -833,18 +896,23 @@ private struct NotesCornerToolbar: View {
 private struct NotesSelectionPalette: View {
     @ObservedObject private var configuration = SelectionPaletteConfiguration.shared
     @ObservedObject var formats: NotesSelectionFormats
+    let isInTableCell: Bool
+    let isTableBlock: Bool
     let language: AppLanguage
     let format: (SelectionPaletteAction) -> Void
     let ai: (SelectionPaletteAction) -> Void
 
+    static let tableFormats: [SelectionPaletteAction] = [.bold, .italic, .underline, .strikethrough, .highlight]
+
     var body: some View {
+        let rows = configuration.rows
         VStack(spacing: SelectionPaletteLayout.spacing) {
-            ForEach(0..<2, id: \.self) { index in
-                let row = configuration.rows[index]
+            ForEach(rows.indices, id: \.self) { index in
+                let row = rows[index]
                 HStack(spacing: SelectionPaletteLayout.spacing) {
                     ForEach(row) { item in
                         actionButton(item, width: SelectionPaletteLayout.width(
-                            for: item, in: row, rows: configuration.rows
+                            for: item, in: row, rows: rows
                         ))
                     }
                 }
@@ -860,7 +928,9 @@ private struct NotesSelectionPalette: View {
     }
 
     private func actionButton(_ item: SelectionPaletteAction, width: CGFloat) -> some View {
-        let state = formats.states[item]
+        let isDisabled = (isInTableCell && item.isFormat && !Self.tableFormats.contains(item)) ||
+            (isTableBlock && (!item.isFormat || item == .highlight))
+        let state = isDisabled ? nil : formats.states[item]
         let background = switch state {
         case .active: Color.accentColor.opacity(0.24)
         case .mixed: Color.accentColor.opacity(0.10)
@@ -887,6 +957,8 @@ private struct NotesSelectionPalette: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(FloatingPanelButtonStyle(background: background, formatState: state))
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.45 : 1)
         .help(tr(item.titleKey))
         .accessibilityLabel(tr(item.titleKey))
         .accessibilityAddTraits(state == .active ? .isSelected : [])

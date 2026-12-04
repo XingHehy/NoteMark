@@ -4,11 +4,13 @@ import Foundation
 
 enum NotesHighlightAction {
     enum Style: String, Sendable {
-        case italic, strikethrough, highlight
+        case bold, italic, underline, strikethrough, highlight
 
         var labels: Set<String> {
             switch self {
+            case .bold: ["bold", "粗体", "粗體"]
             case .italic: ["italic", "斜体", "斜體"]
+            case .underline: ["underline", "下划线", "底線", "下劃線"]
             case .strikethrough: ["strikethrough", "strike through", "删除线", "刪除線", "中划线"]
             case .highlight: ["highlight", "highlight text", "高亮标记", "高亮", "高亮显示", "反白"]
             }
@@ -32,6 +34,7 @@ enum NotesHighlightAction {
         let pid: pid_t
         let range: NSRange
         let selectedText: String
+        let preserveTableFocus: Bool
     }
 
     @MainActor
@@ -44,15 +47,32 @@ enum NotesHighlightAction {
 
     @MainActor
     static func perform(_ style: Style, to editor: AXUIElement, pid: pid_t,
-                        range: NSRange, selectedText: String) async -> Report {
+                        range: NSRange, selectedText: String,
+                        preserveTableFocus: Bool = false) async -> Report {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
             return Report(applied: false, detail: "\(style.rawValue): Notes is no longer active")
         }
         let request = Request(style: style, editor: editor, pid: pid,
-                              range: range, selectedText: selectedText)
+                              range: range, selectedText: selectedText,
+                              preserveTableFocus: preserveTableFocus)
         return await Task.detached(priority: .userInitiated) {
             await execute(request)
         }.value
+    }
+
+    nonisolated static func applyToTableSelection(_ style: Style, pid: pid_t) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.75
+        let app = AXUIElementCreateApplication(pid)
+        guard let bar = read(kAXMenuBarAttribute, of: app, until: deadline),
+              CFGetTypeID(bar) == AXUIElementGetTypeID(),
+              let format = find(in: bar as! AXUIElement, roles: [kAXMenuBarItemRole],
+                                labels: ["format", "格式"], until: deadline),
+              let command = find(in: format, roles: [kAXMenuItemRole],
+                                 labels: style.labels, until: deadline),
+              read(kAXEnabledAttribute, of: command, until: deadline) as? Bool == true else {
+            return false
+        }
+        return (try? press(command, stage: "table style command")) != nil
     }
 
     private static func execute(_ request: Request) async -> Report {
@@ -75,17 +95,26 @@ enum NotesHighlightAction {
         guard NSMaxRange(range) <= body.length, body.substring(with: range) == selectedText else {
             return Report(applied: false, detail: "\(style.rawValue): selection changed")
         }
+        let preserveTableFocus = request.preserveTableFocus
+        // For Notes tables, setting AXFocused on the cell editor can move
+        // the insertion point to the first row of its column.
+        func tableSelectionIsCurrent() -> Bool {
+            guard let focused = read(kAXFocusedUIElementAttribute, of: app, until: deadline) else {
+                return false
+            }
+            return CFEqual(focused, editor) && AXHelpers.selectedRange(of: editor) == range
+        }
         defer {
-            closeMenus(format)
-            _ = AXUIElementSetMessagingTimeout(editor, 0.08)
-            if AXHelpers.attribute(kAXValueAttribute, of: editor) as? String == originalValue {
+            if !preserveTableFocus { closeMenus(format) }
+            if !preserveTableFocus,
+               AXHelpers.attribute(kAXValueAttribute, of: editor) as? String == originalValue {
                 _ = AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                 _ = AXHelpers.setSelectedRange(range, in: editor)
             }
             _ = AXUIElementSetMessagingTimeout(editor, 0)
         }
         _ = AXUIElementSetMessagingTimeout(editor, 0.1)
-        if style != .italic || AXHelpers.range(AXHelpers.attribute(kAXSelectedTextRangeAttribute, of: editor)) != range {
+        if !preserveTableFocus && (style != .italic || AXHelpers.selectedRange(of: editor) != range) {
             _ = AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             guard AXHelpers.setSelectedRange(range, in: editor) else {
                 return Report(applied: false, detail: "\(style.rawValue): selection restore failed")
@@ -95,7 +124,7 @@ enum NotesHighlightAction {
         let notesActive = await MainActor.run { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
         guard notesActive,
               read(kAXValueAttribute, of: editor, until: deadline) as? String == originalValue,
-              AXHelpers.range(AXHelpers.attribute(kAXSelectedTextRangeAttribute, of: editor)) == range,
+              AXHelpers.selectedRange(of: editor) == range,
               (originalValue as NSString).substring(with: range) == selectedText else {
             return Report(applied: false, detail: "\(style.rawValue): editor or selection changed")
         }
@@ -103,13 +132,23 @@ enum NotesHighlightAction {
         let beforeStyle = styleFingerprint(style, range: range, editor: editor)
         var report: Report
         do {
-            let item = try await resolveStyle(style, format: format, until: deadline)
+            let item: AXUIElement
+            if preserveTableFocus {
+                guard let command = find(in: format, roles: [kAXMenuItemRole],
+                                         labels: style.labels, until: deadline) else {
+                    throw ActionFailure(detail: "native style command unavailable for the current cell")
+                }
+                item = command
+            } else {
+                item = try await resolveStyle(style, format: format, until: deadline)
+            }
             guard read(kAXEnabledAttribute, of: item, until: deadline) as? Bool != false else {
                 throw ActionFailure(detail: "native style menu item disabled")
             }
             let beforeMark = menuMark(item)
             guard ProcessInfo.processInfo.systemUptime < deadline,
-                  read(kAXValueAttribute, of: editor, until: deadline) as? String == originalValue else {
+                  read(kAXValueAttribute, of: editor, until: deadline) as? String == originalValue,
+                  !preserveTableFocus || tableSelectionIsCurrent() else {
                 throw ActionFailure(detail: "editor changed before menu command")
             }
             try press(item, stage: "style command")
@@ -249,7 +288,7 @@ enum NotesHighlightAction {
         guard let text = AXHelpers.richText(for: range, in: editor), text.length == range.length else { return nil }
         var runs: [String] = []
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, run, _ in
-            if style == .italic {
+            if style == .bold || style == .italic {
                 let font = attributes[.font] as? NSFont
                 let axFont = attributes[NSAttributedString.Key("AXFont")] as? [String: Any]
                 let name = font?.fontName ?? axFont?["AXFontName"] as? String ?? ""
@@ -261,7 +300,8 @@ enum NotesHighlightAction {
                 let name = key.rawValue.lowercased()
                 let relevant: Bool
                 switch style {
-                case .italic: relevant = false
+                case .underline: relevant = name.contains("underline")
+                case .bold, .italic: relevant = false
                 case .strikethrough: relevant = name.contains("strike")
                 case .highlight: relevant = name.contains("highlight") || name.contains("background") || name.contains("foreground")
                 }

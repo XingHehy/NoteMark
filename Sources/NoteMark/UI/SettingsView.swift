@@ -184,17 +184,24 @@ struct SettingsView: View {
 
             sectionHeading(tr("section.accessibility"), icon: "hand.raised")
             card {
+                let accessHealthy = model.permissionGranted && !model.accessibilityAccessDenied
+                let statusKey = accessHealthy ? "access.connected"
+                    : (model.accessibilityAccessDenied ? "access.rejected" : "access.required")
+                let helpKey = accessHealthy ? "access.connected.help"
+                    : (model.accessibilityAccessDenied
+                        ? (model.appBundleMissing ? "access.bundleMoved.help" : "access.rejected.help")
+                        : "access.help")
                 HStack(alignment: .top, spacing: 14) {
-                    Image(systemName: model.permissionGranted ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    Image(systemName: accessHealthy ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                         .font(.system(size: 23))
-                        .foregroundStyle(model.permissionGranted ? Color.green : Color.orange)
+                        .foregroundStyle(accessHealthy ? Color.green : Color.orange)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(tr(model.permissionGranted ? "access.connected" : "access.required"))
+                        Text(tr(statusKey))
                             .font(.system(size: 14, weight: .semibold))
-                        Text(tr(model.permissionGranted ? "access.connected.help" : "access.help"))
+                        Text(tr(helpKey))
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
-                        if !model.permissionGranted {
+                        if !accessHealthy {
                             Button(tr("access.open")) { model.requestPermission() }
                                 .controlSize(.small)
                                 .padding(.top, 2)
@@ -385,7 +392,9 @@ struct SettingsView: View {
                 .padding(.bottom, 8)
             Text("NoteMark")
                 .font(.system(size: 30, weight: .bold, design: .rounded))
-            Text(String(format: tr("about.version"), updates.currentVersion))
+            Text(updates.currentBuild.isEmpty
+                ? String(format: tr("about.version"), updates.currentVersion)
+                : String(format: tr("about.versionWithBuild"), updates.currentVersion, updates.currentBuild))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
             Text(tr("about.description"))

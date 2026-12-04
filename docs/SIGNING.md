@@ -18,7 +18,7 @@ security find-identity -v -p codesigning
 若输出包含 `NoteMark Local Development`，进入项目目录构建：
 
 ```sh
-NOTEMARK_CODESIGN_IDENTITY="NoteMark Local Development" zsh scripts/build-app.sh
+NOTEMARK_CODESIGN_IDENTITY="NoteMark Local Development" zsh scripts/package.sh
 ```
 
 构建后用 `codesign -dv --verbose=4 .build/NoteMark.app` 检查 `Authority=NoteMark Local Development`。后续构建使用同一证书和同一路径，权限应能沿用。

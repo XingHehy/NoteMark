@@ -57,6 +57,10 @@ final class UpdateService: ObservableObject {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
     }
 
+    var currentBuild: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+    }
+
     var availableRelease: Release? {
         guard let latestRelease, !latestRelease.draft, !latestRelease.prerelease,
               Self.isNewer(latestRelease.version, than: currentVersion) else { return nil }

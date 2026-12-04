@@ -9,6 +9,8 @@ final class AppModel: ObservableObject {
     static let shared = AppModel()
 
     @Published private(set) var permissionGranted = false
+    @Published private(set) var accessibilityAccessDenied = false
+    @Published private(set) var appBundleMissing = false
     @Published private(set) var notesActive = false
     @Published private(set) var context: EditingContext?
     @Published private(set) var lastContext: EditingContext?
@@ -49,6 +51,7 @@ final class AppModel: ObservableObject {
     private var overlay: NotesOverlayCoordinator?
     private var quickOpenGlobalMonitor: Any?
     private var quickOpenLocalMonitor: Any?
+    private var workspaceObservers: [NSObjectProtocol] = []
 
     private init() {
         guard SingleInstanceGuard.shared.isPrimary else { return }
@@ -63,9 +66,60 @@ final class AppModel: ObservableObject {
     func handleLaunch() {
         overlay = NotesOverlayCoordinator(model: self)
         installQuickOpenShortcut()
+        installWorkspaceObservers()
         refresh()
         if !silentLaunch { showSettings(activate: false) }
         Task { await UpdateService.shared.checkForUpdates() }
+    }
+
+    private func installWorkspaceObservers() {
+        guard workspaceObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        let terminate = center.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == "com.apple.Notes" else { return }
+            Task { @MainActor [weak self] in
+                self?.handleNotesTerminated()
+            }
+        }
+        let launch = center.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == "com.apple.Notes" else { return }
+            Task { @MainActor [weak self] in
+                self?.refresh()
+            }
+        }
+        let activate = center.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == "com.apple.Notes" else { return }
+            Task { @MainActor [weak self] in
+                self?.refresh()
+            }
+        }
+        workspaceObservers = [terminate, launch, activate]
+    }
+
+    private func handleNotesTerminated() {
+        overlay?.handleNotesTerminated()
+        if notesActive { notesActive = false }
+        if context != nil { context = nil }
+        if accessibilityAccessDenied { accessibilityAccessDenied = false }
+        if appBundleMissing { appBundleMissing = false }
+        triggerEngine.reset()
+        inlineEngine.reset()
+        slashEngine.reset()
     }
 
     func showUpdatePage() {
@@ -231,6 +285,8 @@ final class AppModel: ObservableObject {
         if permissionGranted != granted { permissionGranted = granted }
         guard permissionGranted else {
             overlay?.hideFloatingPanels()
+            if accessibilityAccessDenied { accessibilityAccessDenied = false }
+            if appBundleMissing { appBundleMissing = false }
             if notesActive { notesActive = false }
             if context != nil { context = nil }
             triggerEngine.reset()
@@ -252,13 +308,30 @@ final class AppModel: ObservableObject {
             slashEngine.reset()
         case .notEditing:
             overlay?.hideFloatingPanels()
+            if accessibilityAccessDenied { accessibilityAccessDenied = false }
+            if appBundleMissing { appBundleMissing = false }
             if !notesActive { notesActive = true }
             if context != nil { context = nil }
             triggerEngine.reset()
             inlineEngine.reset()
             slashEngine.reset()
+        case .accessibilityDenied:
+            overlay?.hideFloatingPanels()
+            if !notesActive { notesActive = true }
+            if context != nil { context = nil }
+            triggerEngine.reset()
+            inlineEngine.reset()
+            slashEngine.reset()
+            let missing = Bundle.main.executablePath.map { !FileManager.default.fileExists(atPath: $0) } ?? false
+            if !accessibilityAccessDenied { accessibilityAccessDenied = true }
+            if appBundleMissing != missing { appBundleMissing = missing }
+            lastAction = missing
+                ? "Accessibility rejected by Notes: running NoteMark.app was moved or replaced. Quit and reopen NoteMark."
+                : "Accessibility rejected by Notes (AXError.apiDisabled). Re-enable NoteMark in Accessibility settings and relaunch."
         case .editing(let snapshot):
             overlay?.update(context: snapshot)
+            if accessibilityAccessDenied { accessibilityAccessDenied = false }
+            if appBundleMissing { appBundleMissing = false }
             if !notesActive { notesActive = true }
             if context?.pid != snapshot.pid ||
                context?.value != snapshot.value ||
@@ -267,6 +340,12 @@ final class AppModel: ObservableObject {
                context?.selectionRect != snapshot.selectionRect {
                 context = snapshot
                 if debugEnabled { lastContext = snapshot }
+            }
+            if snapshot.isInTableCell || snapshot.tableSelection != nil {
+                triggerEngine.reset()
+                inlineEngine.reset()
+                slashEngine.reset()
+                return
             }
             let enabledCommands = Set(FormattingCommand.allCases).subtracting(disabledCommands)
             let enabledDividerMarkers = Set(

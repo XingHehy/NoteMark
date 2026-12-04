@@ -33,8 +33,11 @@
 "access.connected" = "Connected";
 "access.connected.help" = "NoteMark can use Accessibility to format notes.";
 "access.required" = "Permission required";
+"access.rejected" = "Authorization invalidated";
 "access.open" = "Open Accessibility Settings";
 "access.help" = "Enable NoteMark in Privacy & Security → Accessibility.";
+"access.rejected.help" = "Apple Notes rejected Accessibility access. Re-enable NoteMark in Accessibility settings and relaunch.";
+"access.bundleMoved.help" = "The running NoteMark.app was moved or replaced on disk, so macOS rejected Accessibility for newly opened Notes. Quit and reopen NoteMark from a fixed path.";
 "section.markdown" = "Markdown shortcuts";
 "markdown.help" = "Use a paragraph marker and Space, or enclose text in inline markers.";
 "section.block" = "Paragraph styles";
@@ -72,6 +75,7 @@
 "yes" = "Yes";
 "no" = "No";
 "about.version" = "Version %@";
+"about.versionWithBuild" = "Version %@ (%@)";
 "about.description" = "Write Markdown in Apple Notes. Find, export, and discuss your notes with AI.";
 "about.local" = "Local menu bar app · No account · No subscription";
 "update.check" = "Check for Updates";

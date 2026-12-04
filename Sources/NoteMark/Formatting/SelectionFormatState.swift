@@ -93,12 +93,20 @@ struct SelectionFormatSamples: @unchecked Sendable {
         let element: AXUIElement
         let range: NSRange
         let text: String
+        let includeRTF: Bool
+
+        init(element: AXUIElement, range: NSRange, text: String, includeRTF: Bool = true) {
+            self.element = element
+            self.range = range
+            self.text = text
+            self.includeRTF = includeRTF
+        }
 
         func read() -> SelectionFormatSamples {
             _ = AXUIElementSetMessagingTimeout(element, 0.08)
             defer { _ = AXUIElementSetMessagingTimeout(element, 0) }
             let direct = AXHelpers.attributedString(for: range, in: element)
-            let rtf = AXHelpers.rtf(for: range, in: element)
+            let rtf = includeRTF ? AXHelpers.rtf(for: range, in: element) : nil
             let samples = [direct, rtf].compactMap { sample -> NSAttributedString? in
                 guard let sample, sample.length == range.length, sample.string == text else { return nil }
                 return NSAttributedString(attributedString: sample)
