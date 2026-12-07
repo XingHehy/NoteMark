@@ -9,8 +9,8 @@ struct MarkdownMessageView: View {
         case paragraph(String)
         case heading(Int, String)
         case quote(String)
-        case list(String, String)
-        case task(checked: Bool, String)
+        case list(String, String, indent: Int)
+        case task(checked: Bool, String, indent: Int)
         case code(String)
         case table(headers: [String], rows: [[String]])
         case divider
@@ -47,24 +47,25 @@ struct MarkdownMessageView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, 3)
-        case .list(let marker, let text):
+        case .list(let marker, let text, let indent):
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Text(marker).frame(width: 22, alignment: .trailing)
                 inline(text).frame(maxWidth: .infinity, alignment: .leading)
             }
             .font(.system(size: baseFontSize))
-        case .task(let checked, let text):
+            .padding(.leading, CGFloat(indent) * 18)
+        case .task(let checked, let text, let indent):
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: max(12, baseFontSize - 0.5)))
                     .foregroundStyle(checked ? Color.accentColor : Color.secondary)
                     .frame(width: 22, alignment: .trailing)
                 inline(text)
-                    .strikethrough(checked)
-                    .foregroundStyle(checked ? .secondary : .primary)
+                    .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .font(.system(size: baseFontSize))
+            .padding(.leading, CGFloat(indent) * 18)
         case .code(let text):
             ScrollView(.horizontal) {
                 Text(text)
@@ -202,19 +203,22 @@ struct MarkdownMessageView: View {
                 index += 1
                 continue
             }
+            let leadingSpaces = line.prefix(while: { $0 == " " || $0 == "\t" })
+                .reduce(0) { $0 + ($1 == "\t" ? 2 : 1) }
+            let indentLevel = min(leadingSpaces / 2, 6)
             if let bullet = trimmed.first, ["-", "*", "+"].contains(String(bullet)),
                trimmed.dropFirst().hasPrefix(" ") {
                 flushParagraph()
                 let rest = String(trimmed.dropFirst(2))
                 if rest.hasPrefix("[ ] ") || rest == "[ ]" {
                     let text = rest.count > 4 ? String(rest.dropFirst(4)) : ""
-                    result.append(.task(checked: false, text))
+                    result.append(.task(checked: false, text, indent: indentLevel))
                 } else if rest.hasPrefix("[x] ") || rest.hasPrefix("[X] ") ||
                     rest == "[x]" || rest == "[X]" {
                     let text = rest.count > 4 ? String(rest.dropFirst(4)) : ""
-                    result.append(.task(checked: true, text))
+                    result.append(.task(checked: true, text, indent: indentLevel))
                 } else {
-                    result.append(.list("•", rest))
+                    result.append(.list("•", rest, indent: indentLevel))
                 }
                 index += 1
                 continue
@@ -223,7 +227,7 @@ struct MarkdownMessageView: View {
             let rest = trimmed.dropFirst(digits.count)
             if !digits.isEmpty, (rest.hasPrefix(". ") || rest.hasPrefix(") ")) {
                 flushParagraph()
-                result.append(.list(String(digits) + ".", String(rest.dropFirst(2))))
+                result.append(.list(String(digits) + ".", String(rest.dropFirst(2)), indent: indentLevel))
                 index += 1
                 continue
             }

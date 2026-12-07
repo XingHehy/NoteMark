@@ -318,7 +318,13 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
             actionChat.preferModel(AIProviderStore.shared.choice(for: quickAction)?.id)
         }
         showSelectionResult(action: action, context: context, chat: actionChat)
-        Task { await actionChat.send() }
+        Task {
+            if let note, NotesSearchService.useNotesDatabase,
+               let item = await enrichedDatabaseNote(matching: note.content, title: note.title) {
+                actionChat.attachedNotes = [AINoteAttachment(item: item)]
+            }
+            await actionChat.send()
+        }
     }
 
     private func showSelectionResult(action: SelectionPaletteAction,
@@ -584,7 +590,17 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
                 guard let context = NotesContextMonitor().documentContext(for: toolbarContext) else {
                     throw NotesDocumentExportError.richTextUnavailable
                 }
-                try await NotesDocumentActions.perform(action, context: context)
+                let precomputedMarkdown: String?
+                if (action == .copyMarkdown || action == .markdown), NotesSearchService.useNotesDatabase {
+                    precomputedMarkdown = await enrichedDatabaseNote(matching: context.value)?.text
+                } else {
+                    precomputedMarkdown = nil
+                }
+                try await NotesDocumentActions.perform(
+                    action,
+                    context: context,
+                    precomputedMarkdown: precomputedMarkdown
+                )
             } catch {
                 let alert = NSAlert()
                 alert.messageText = L10n.tr("overlay.exportFailed", language: model?.language ?? .system)
@@ -594,6 +610,22 @@ final class NotesOverlayCoordinator: NSObject, NSWindowDelegate {
                 alert.runModal()
             }
         }
+    }
+
+    private func enrichedDatabaseNote(
+        matching rawText: String,
+        title: String? = nil
+    ) async -> NotesSearchItem? {
+        let resolvedTitle: String
+        if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            resolvedTitle = title
+        } else {
+            resolvedTitle = rawText.components(separatedBy: .newlines)
+                .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        }
+        guard !resolvedTitle.isEmpty else { return nil }
+        return try? await NotesSearchService.loadNote(matchingTitle: resolvedTitle, plainText: rawText)
     }
 
     func windowWillClose(_ notification: Notification) {

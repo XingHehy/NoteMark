@@ -11,6 +11,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var permissionGranted = false
     @Published private(set) var accessibilityAccessDenied = false
     @Published private(set) var appBundleMissing = false
+    @Published private(set) var useNotesDatabase = UserDefaults.standard.bool(forKey: "useNotesDatabase")
+    @Published private(set) var notesDatabaseAccessGranted = false
     @Published private(set) var notesActive = false
     @Published private(set) var context: EditingContext?
     @Published private(set) var lastContext: EditingContext?
@@ -59,6 +61,7 @@ final class AppModel: ObservableObject {
     private init() {
         guard SingleInstanceGuard.shared.isPrimary else { return }
         refreshLoginItem()
+        refreshNotesDatabaseAccess()
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
@@ -68,6 +71,7 @@ final class AppModel: ObservableObject {
 
     func handleLaunch() {
         applyTheme()
+        refreshNotesDatabaseAccess()
         overlay = NotesOverlayCoordinator(model: self)
         installQuickOpenShortcut()
         installWorkspaceObservers()
@@ -233,6 +237,30 @@ final class AppModel: ObservableObject {
         refresh()
     }
 
+    func setUseNotesDatabase(_ enabled: Bool) {
+        useNotesDatabase = enabled
+        UserDefaults.standard.set(enabled, forKey: "useNotesDatabase")
+        notesDatabaseAccessGranted = NotesDatabaseReader.canAccessDatabase()
+        NotesLibraryModel.shared.load(force: true)
+    }
+
+    func refreshNotesDatabaseAccess() {
+        let granted = NotesDatabaseReader.canAccessDatabase()
+        let becameGranted = granted && !notesDatabaseAccessGranted
+        if notesDatabaseAccessGranted != granted {
+            notesDatabaseAccessGranted = granted
+        }
+        if becameGranted && useNotesDatabase {
+            NotesLibraryModel.shared.load(force: true)
+        }
+    }
+
+    func openFullDiskAccessSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func toggleMarkdown() {
         markdownEnabled.toggle()
         UserDefaults.standard.set(markdownEnabled, forKey: "markdownEnabled")
@@ -293,6 +321,7 @@ final class AppModel: ObservableObject {
         if refreshCount >= 25 {
             refreshCount = 0
             refreshLoginItem()
+            refreshNotesDatabaseAccess()
         }
         let granted = AccessibilityPermission.isGranted
         if permissionGranted != granted { permissionGranted = granted }

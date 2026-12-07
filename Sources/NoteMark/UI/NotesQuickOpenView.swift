@@ -68,7 +68,12 @@ struct NotesQuickOpenView: View {
                                             .foregroundStyle(.secondary)
                                             .padding(.top, 2)
                                         VStack(alignment: .leading, spacing: 3) {
-                                            HStack(spacing: 6) {
+                                            HStack(spacing: 5) {
+                                                if item.isPinned {
+                                                    Image(systemName: "pin.fill")
+                                                        .font(.system(size: 9))
+                                                        .foregroundStyle(Color.orange.opacity(0.85))
+                                                }
                                                 Text(item.title)
                                                     .font(.system(size: 13, weight: .medium))
                                                     .lineLimit(1)

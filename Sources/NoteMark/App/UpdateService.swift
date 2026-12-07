@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import Darwin
 import Foundation
 
 @MainActor
@@ -112,25 +113,81 @@ final class UpdateService: ObservableObject {
                                  timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("NoteMark/\(currentVersion)", forHTTPHeaderField: "User-Agent")
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let response = response as? HTTPURLResponse,
-                  response.statusCode == 200 else {
-                lastCheckFailed = true
-                return
-            }
-            let release = try JSONDecoder().decode(Release.self, from: data)
-            guard release.htmlURL.scheme == "https",
-                  release.htmlURL.host == "github.com",
-                  release.htmlURL.path.hasPrefix("/XingHehy/NoteMark/releases/tag/") else {
-                lastCheckFailed = true
-                return
-            }
+        if let release = try? await fetchRelease(request) {
             latestRelease = release
             lastCheckFailed = false
-        } catch {
+        } else if let release = try? await fetchReleaseFromGitHub() {
+            latestRelease = release
+            lastCheckFailed = false
+        } else {
             lastCheckFailed = true
         }
+    }
+
+    private func fetchRelease(_ request: URLRequest) async throws -> Release? {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        let release = try JSONDecoder().decode(Release.self, from: data)
+        guard Self.releaseTag(from: release.htmlURL) == release.tagName else { return nil }
+        return release
+    }
+
+    private func fetchReleaseFromGitHub() async throws -> Release? {
+        let url = URL(string: "https://github.com/XingHehy/NoteMark/releases/latest")!
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.httpMethod = "HEAD"
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let releaseURL = response.url,
+              let tag = Self.releaseTag(from: releaseURL) else { return nil }
+
+        let downloadBase = URL(string: "https://github.com/XingHehy/NoteMark/releases/download/")!
+            .appendingPathComponent(tag, isDirectory: true)
+        let archiveName = "NoteMark-\(tag)-macOS.zip"
+        let assets = [archiveName, archiveName + ".sha256"].map {
+            Release.Asset(name: $0, browserDownloadURL: downloadBase.appendingPathComponent($0))
+        }
+        async let archiveAvailable = assetIsAvailable(assets[0])
+        async let checksumAvailable = assetIsAvailable(assets[1])
+        async let releaseNotes = fetchTaggedReleaseNotes(tag: tag)
+        let availability = await (archiveAvailable, checksumAvailable)
+        return await Release(tagName: tag, body: releaseNotes, htmlURL: releaseURL,
+                       assets: availability.0 && availability.1 ? assets : [],
+                       draft: false, prerelease: false)
+    }
+
+    private func fetchTaggedReleaseNotes(tag: String) async -> String? {
+        let url = URL(string: "https://raw.githubusercontent.com/XingHehy/NoteMark/")!
+            .appendingPathComponent(tag, isDirectory: true)
+            .appendingPathComponent("CHANGELOG.md")
+        let request = URLRequest(url: url, timeoutInterval: 10)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let changelog = String(data: data, encoding: .utf8) else { return nil }
+        let lines = changelog.components(separatedBy: .newlines)
+        let heading = "## \(tag)"
+        guard let start = lines.firstIndex(where: { $0 == heading || $0.hasPrefix(heading + " ") }) else {
+            return nil
+        }
+        return lines.dropFirst(start + 1).prefix { !$0.hasPrefix("## ") }
+            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func assetIsAvailable(_ asset: Release.Asset) async -> Bool {
+        var request = URLRequest(url: asset.browserDownloadURL, timeoutInterval: 10)
+        request.httpMethod = "HEAD"
+        let result = try? await URLSession.shared.data(for: request)
+        return (result?.1 as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    private static func releaseTag(from url: URL) -> String? {
+        let prefix = "/XingHehy/NoteMark/releases/tag/"
+        guard url.scheme == "https", url.host == "github.com", url.path.hasPrefix(prefix) else { return nil }
+        let tag = String(url.path.dropFirst(prefix.count))
+        guard tag.range(of: #"^[vV]?[0-9]+(?:\.[0-9]+){1,3}$"#, options: .regularExpression) != nil else {
+            return nil
+        }
+        return tag
     }
 
     static func isNewer(_ candidate: String, than installed: String) -> Bool {
@@ -222,13 +279,27 @@ final class UpdateService: ObservableObject {
             }.value
             try Task.checkCancellation()
 
+            let confirmation = NSAlert()
+            confirmation.messageText = L10n.tr("update.confirmQuit.title")
+            confirmation.informativeText = L10n.tr("update.confirmQuit.message")
+            confirmation.addButton(withTitle: L10n.tr("update.installAndRestart"))
+            confirmation.addButton(withTitle: L10n.tr("update.cancel")).keyEquivalent = "\u{1b}"
+            guard confirmation.runModal() == .alertFirstButtonReturn else {
+                installState = .idle
+                return
+            }
+
             installState = .installing
-            try Self.launchInstallerAndTerminate(
+            try Self.launchInstaller(
                 extractedApp: extractedApp,
                 targetApp: targetApp,
                 stagingDirectory: stagingDirectory
             )
             handoffStarted = true
+            NSApplication.shared.terminate(nil)
+            // AppKit can return without quitting. The user already confirmed
+            // this restart, and the installer cannot proceed while we are alive.
+            Darwin.exit(EXIT_SUCCESS)
         } catch is CancellationError {
             installState = .idle
         } catch {
@@ -331,7 +402,7 @@ final class UpdateService: ObservableObject {
         return process.terminationStatus
     }
 
-    private static func launchInstallerAndTerminate(
+    private static func launchInstaller(
         extractedApp: URL,
         targetApp: URL,
         stagingDirectory: URL
@@ -341,8 +412,6 @@ final class UpdateService: ObservableObject {
         new_app="$2"
         target_app="$3"
         staging_dir="$4"
-        backup_app="${staging_dir}/PreviousNoteMark.app"
-
         i=0
         while kill -0 "$old_pid" 2>/dev/null && [ "$i" -lt 75 ]; do
             sleep 0.2
@@ -351,22 +420,43 @@ final class UpdateService: ObservableObject {
 
         if kill -0 "$old_pid" 2>/dev/null; then
             rm -rf "$staging_dir"
-            exit 1
+            exit 2
         fi
 
-        if [ -e "$target_app" ]; then
-            mv "$target_app" "$backup_app" || exit 1
-        fi
-
-        if mv "$new_app" "$target_app" 2>/dev/null || ditto "$new_app" "$target_app"; then
+        replacement_dir="$(mktemp -d "$(dirname "$target_app")/.NoteMark-Update.XXXXXX")" || {
             rm -rf "$staging_dir"
             open "$target_app"
-        else
-            if [ -e "$backup_app" ] && [ ! -e "$target_app" ]; then
-                mv "$backup_app" "$target_app"
-            fi
+            exit 1
+        }
+        replacement_app="$replacement_dir/Replacement.app"
+        backup_app="$replacement_dir/Previous.app"
+        trap 'rm -rf "$staging_dir"; [ -e "$backup_app" ] || rm -rf "$replacement_dir"' EXIT
+
+        # Finish copying before moving the installed app out of the way.
+        if ! ditto "$new_app" "$replacement_app" ||
+           ! codesign --verify --deep --strict "$replacement_app"; then
+            open "$target_app"
             exit 1
         fi
+
+        if [ -e "$target_app" ] && ! mv "$target_app" "$backup_app"; then
+            open "$target_app"
+            exit 1
+        fi
+
+        if mv "$replacement_app" "$target_app"; then
+            if open "$target_app"; then
+                rm -rf "$backup_app"
+                exit 0
+            fi
+            # Vacate the target path before restoring the previous app.
+            mv "$target_app" "$replacement_app" || exit 1
+        fi
+
+        if [ -e "$backup_app" ] && [ ! -e "$target_app" ]; then
+            mv "$backup_app" "$target_app" && open "$target_app"
+        fi
+        exit 1
         """
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -381,7 +471,6 @@ final class UpdateService: ObservableObject {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
-        NSApplication.shared.terminate(nil)
     }
 }
 

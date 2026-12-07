@@ -233,7 +233,61 @@ struct SettingsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(18)
+
+                rowDivider
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(tr("access.notesDb.title"))
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text(tr("access.notesDb.benefits"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 12)
+                        Toggle(tr("access.notesDb.title"), isOn: Binding(
+                            get: { model.useNotesDatabase },
+                            set: { model.setUseNotesDatabase($0) }
+                        ))
+                        .labelsHidden()
+                    }
+                    if model.useNotesDatabase {
+                        HStack(spacing: 8) {
+                            Image(systemName: model.notesDatabaseAccessGranted
+                                  ? "checkmark.circle.fill"
+                                  : "exclamationmark.triangle.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(model.notesDatabaseAccessGranted ? Color.green : Color.orange)
+                            Text(tr(model.notesDatabaseAccessGranted
+                                    ? "access.notesDb.connected"
+                                    : "access.notesDb.permissionRequired"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            if !model.notesDatabaseAccessGranted {
+                                Button(tr("access.notesDb.openSettings")) {
+                                    model.openFullDiskAccessSettings()
+                                }
+                                .controlSize(.small)
+                                Button {
+                                    model.refreshNotesDatabaseAccess()
+                                } label: {
+                                    Image(systemName: "arrow.clockwise")
+                                }
+                                .controlSize(.small)
+                                .help(tr("quickOpen.refresh"))
+                                .accessibilityLabel(tr("quickOpen.refresh"))
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+                .padding(18)
             }
+            .onAppear { model.refreshNotesDatabaseAccess() }
 
             sectionHeading(tr("section.notesCommands"), icon: "command")
             card {

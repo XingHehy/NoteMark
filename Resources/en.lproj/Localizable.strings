@@ -282,3 +282,13 @@
 "update.error.extractionFailed" = "Could not extract the downloaded update archive.";
 "update.error.invalidBundle" = "Downloaded archive does not contain a valid NoteMark.app.";
 "update.error.invalidSignature" = "Downloaded NoteMark.app failed code signature verification.";
+"access.notesDb.title" = "Connect Notes Database";
+"access.notesDb.benefits" = "Faster search and loading, with checklist status and pinned order support. Read-only and local; requires Full Disk Access.";
+"access.notesDb.connected" = "Permission granted. Database reading is active.";
+"access.notesDb.permissionRequired" = "Requires Full Disk Access. Using standard mode until granted.";
+"access.notesDb.openSettings" = "Open Settings";
+
+"update.confirmQuit.title" = "Quit NoteMark and install the update?";
+"update.confirmQuit.message" = "The update is ready. NoteMark will quit, install the update, and reopen.";
+
+"update.releaseNotesUnavailable" = "Release notes are unavailable. View the release on GitHub for details.";

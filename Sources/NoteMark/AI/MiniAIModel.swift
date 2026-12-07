@@ -11,13 +11,29 @@ final class MiniAIModel: ObservableObject {
     @Published var attachedNotes: [AINoteAttachment]
 
     let chat: AIChatModel
-    private let currentNote: AINoteAttachment?
+    private var currentNote: AINoteAttachment?
+    private var enrichmentTask: Task<Void, Never>?
     private var observers: Set<AnyCancellable> = []
 
     init(currentNote: AINoteAttachment?) {
         chat = AIChatModel()
         self.currentNote = currentNote
         attachedNotes = currentNote.map { [$0] } ?? []
+        if let note = currentNote, note.noteID == nil, !note.title.isEmpty {
+            enrichmentTask = Task { [weak self] in
+                guard let item = try? await NotesSearchService.loadNote(
+                    matchingTitle: note.title,
+                    plainText: note.content
+                ), !Task.isCancelled, let self else { return }
+                let enriched = AINoteAttachment(item: item)
+                if self.currentNote == note {
+                    self.currentNote = enriched
+                }
+                if let idx = self.attachedNotes.firstIndex(of: note) {
+                    self.attachedNotes[idx] = enriched
+                }
+            }
+        }
         chat.$messages.sink { [weak self] entries in
             guard let self, self.hasSubmitted else { return }
             self.response = entries.last(where: { $0.role == "assistant" })?.text ?? ""
@@ -39,6 +55,9 @@ final class MiniAIModel: ObservableObject {
         guard !chat.isSending else {
             errorMessage = L10n.tr("ai.selection.busy", language: AppModel.shared.language)
             return
+        }
+        if NotesSearchService.useNotesDatabase {
+            await enrichmentTask?.value
         }
         let notes = attachedNotes
         chat.newConversation()

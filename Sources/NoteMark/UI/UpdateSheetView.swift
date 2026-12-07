@@ -28,14 +28,20 @@ struct UpdateSheetView: View {
             if let release = updates.availableRelease {
                 Text(tr("update.releaseNotes"))
                     .font(.system(size: 13, weight: .semibold))
-                ScrollView {
-                    MarkdownMessageView(source: release.body ?? "")
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                if let notes = release.body, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ScrollView {
+                        MarkdownMessageView(source: notes)
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(height: 215)
+                    .background(Color(nsColor: .controlBackgroundColor),
+                                in: RoundedRectangle(cornerRadius: 12))
+                } else {
+                    Text(tr("update.releaseNotesUnavailable"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
                 }
-                .frame(height: 215)
-                .background(Color(nsColor: .controlBackgroundColor),
-                            in: RoundedRectangle(cornerRadius: 12))
 
                 switch updates.installState {
                 case .idle:
@@ -95,7 +101,7 @@ struct UpdateSheetView: View {
                     } else {
                         Button(tr("update.later")) { dismiss() }
                         if release.downloadURL != nil {
-                            Button(tr("update.installAndRestart")) {
+                            Button(tr("update.download")) {
                                 updates.startUpdate(for: release)
                             }
                             .buttonStyle(.borderedProminent)

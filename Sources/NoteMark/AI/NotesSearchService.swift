@@ -8,6 +8,7 @@ struct NotesSearchItem: Identifiable, Sendable {
     let folder: String
     let modifiedAt: Date?
     let orderIndex: Int
+    let isPinned: Bool
 
     init(
         id: String,
@@ -15,7 +16,8 @@ struct NotesSearchItem: Identifiable, Sendable {
         text: String,
         folder: String,
         modifiedAt: Date? = nil,
-        orderIndex: Int = 0
+        orderIndex: Int = 0,
+        isPinned: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -23,6 +25,7 @@ struct NotesSearchItem: Identifiable, Sendable {
         self.folder = folder
         self.modifiedAt = modifiedAt
         self.orderIndex = orderIndex
+        self.isPinned = isPinned
     }
 
     var previewSnippet: String {
@@ -97,7 +100,15 @@ struct NotesSearchItem: Identifiable, Sendable {
         }
         if let first = trimmed.first, ["-", "*", "+"].contains(first),
            trimmed.dropFirst().hasPrefix(" ") {
-            return String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            let afterBullet = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            if afterBullet.hasPrefix("[ ] ") || afterBullet == "[ ]" {
+                return "☐ " + String(afterBullet.dropFirst(min(4, afterBullet.count)))
+            }
+            if afterBullet.hasPrefix("[x] ") || afterBullet.hasPrefix("[X] ") ||
+                afterBullet == "[x]" || afterBullet == "[X]" {
+                return "☑ " + String(afterBullet.dropFirst(min(4, afterBullet.count)))
+            }
+            return afterBullet
         }
         return trimmed
     }
@@ -108,6 +119,9 @@ struct NotesSearchItem: Identifiable, Sendable {
     }
 
     func precedesInDefaultOrder(_ other: NotesSearchItem) -> Bool {
+        if isPinned != other.isPinned {
+            return isPinned
+        }
         switch (modifiedAt, other.modifiedAt) {
         case let (lhs?, rhs?):
             if lhs != rhs { return lhs > rhs }
@@ -139,10 +153,15 @@ enum NotesSearchError: LocalizedError {
 }
 
 enum NotesSearchService {
-    // Notes publishes these fields and the show command in its scripting dictionary.
-    // Search never reads or writes the private Notes database.
+    static var useNotesDatabase: Bool {
+        UserDefaults.standard.bool(forKey: "useNotesDatabase")
+    }
+
     static func load() async throws -> [NotesSearchItem] {
         try await Task.detached(priority: .userInitiated) {
+            if useNotesDatabase, let items = try? NotesDatabaseReader.loadAll() {
+                return items
+            }
             let source = """
             tell application id "com.apple.Notes"
                 set results to {}
@@ -185,6 +204,10 @@ enum NotesSearchService {
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         return try await Task.detached(priority: .userInitiated) {
+            if useNotesDatabase,
+               let item = try? NotesDatabaseReader.loadNote(matchingTitle: trimmedTitle, plainText: plainText) {
+                return item
+            }
             let source = """
             tell application id "com.apple.Notes"
                 set results to {}
@@ -310,6 +333,18 @@ enum NotesSearchService {
             second: secs % 60
         )
         return Calendar.current.date(from: components)
+    }
+
+    static func extractMarkdownTables(fromHTML html: String) -> [String] {
+        let cleanedHTML = replacingRegex(#"<(style|script)\b[^>]*>[\s\S]*?</\1>"#, in: html, with: "")
+        guard let regex = try? NSRegularExpression(
+            pattern: #"<table\b[^>]*>[\s\S]*?</table>"#,
+            options: [.caseInsensitive]
+        ) else { return [] }
+        let nsHTML = cleanedHTML as NSString
+        return regex.matches(in: cleanedHTML, range: NSRange(location: 0, length: nsHTML.length))
+            .map { extractMarkdownTable(from: nsHTML.substring(with: $0.range)) }
+            .filter { !$0.isEmpty }
     }
 
     private static func extractTablesAsPlaceholders(in html: String) -> (String, [String]) {

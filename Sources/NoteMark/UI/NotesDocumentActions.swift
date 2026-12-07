@@ -20,20 +20,27 @@ enum NotesDocumentExportError: LocalizedError {
 
 @MainActor
 enum NotesDocumentActions {
-    static func perform(_ action: NotesDocumentAction, context: EditingContext) async throws {
+    static func perform(
+        _ action: NotesDocumentAction,
+        context: EditingContext,
+        precomputedMarkdown: String? = nil
+    ) async throws {
         let value = context.value
         if action == .copy {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(value, forType: .string)
             return
         }
-        let richText = action == .text ? nil : await exportRichText(from: context)
+        let directMarkdown = (action == .copyMarkdown || action == .markdown)
+            ? precomputedMarkdown.flatMap { $0.isEmpty ? nil : $0 }
+            : nil
+        let richText = (action == .text || directMarkdown != nil) ? nil : await exportRichText(from: context)
         let exportText = richText?.string ?? value
-        if action != .text && richText == nil {
+        if action != .text && richText == nil && directMarkdown == nil {
             throw NotesDocumentExportError.richTextUnavailable
         }
         if action == .copyMarkdown {
-            let content = markdown(value: exportText, richText: richText)
+            let content = directMarkdown ?? markdown(value: exportText, richText: richText)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(content, forType: .string)
             return
@@ -58,7 +65,7 @@ enum NotesDocumentActions {
         case .text:
             try value.write(to: url, atomically: true, encoding: .utf8)
         case .markdown:
-            try markdown(value: exportText, richText: richText).write(
+            try (directMarkdown ?? markdown(value: exportText, richText: richText)).write(
                 to: url, atomically: true, encoding: .utf8
             )
         case .pdf:

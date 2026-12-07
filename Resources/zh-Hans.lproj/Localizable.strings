@@ -282,3 +282,13 @@
 "update.error.extractionFailed" = "无法解压下载的更新包。";
 "update.error.invalidBundle" = "下载的压缩包中未找到有效的 NoteMark.app。";
 "update.error.invalidSignature" = "下载的 NoteMark.app 代码签名校验失败。";
+"access.notesDb.title" = "连接数据库";
+"access.notesDb.benefits" = "开启后搜索更快，可识别任务列表和置顶排序。仅本地只读，需授予“完全磁盘访问权限”。";
+"access.notesDb.connected" = "已授权，数据库连接已生效。";
+"access.notesDb.permissionRequired" = "需授予“完全磁盘访问权限”，未授权时自动使用默认方式。";
+"access.notesDb.openSettings" = "前往授权";
+
+"update.confirmQuit.title" = "退出 NoteMark 并安装更新？";
+"update.confirmQuit.message" = "更新已准备好。NoteMark 将退出，安装完成后自动重新打开。";
+
+"update.releaseNotesUnavailable" = "暂时无法加载更新内容，详见 GitHub 发布页。";
