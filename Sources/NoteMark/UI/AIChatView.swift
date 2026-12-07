@@ -8,6 +8,16 @@ private struct AttachmentImagePreview: Identifiable {
     let image: NSImage
 }
 
+private struct AttachmentTextPreview: Identifiable {
+    let id = UUID()
+    let title: String
+    let symbol: String
+    let tint: Color
+    let content: String
+    var selection: String? = nil
+    var renderMarkdown: Bool = false
+}
+
 struct AIChatView: View {
     @ObservedObject var chat: AIChatModel
     @ObservedObject var providers = AIProviderStore.shared
@@ -16,6 +26,7 @@ struct AIChatView: View {
     let openSettings: () -> Void
     let togglePin: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showModelPicker = false
     @State private var showMentions = false
     @State private var showNoteAttachmentPicker = false
@@ -26,11 +37,36 @@ struct AIChatView: View {
     @State private var showDeleteConfirmation = false
     @State private var deletionCandidate: UUID?
     @State private var imagePreview: AttachmentImagePreview?
+    @State private var textPreview: AttachmentTextPreview?
     @State private var attachmentError: String?
+    @State private var isDropTargeted = false
+
+    private var isDark: Bool { colorScheme == .dark }
+    private var canvasBackground: Color {
+        isDark ? Color(red: 0.11, green: 0.11, blue: 0.125) : Color(nsColor: .windowBackgroundColor)
+    }
+    private var cardBackground: Color {
+        isDark ? Color(red: 0.16, green: 0.16, blue: 0.18) : Color.white.opacity(0.94)
+    }
+    private var chipBackground: Color {
+        isDark ? Color.white.opacity(0.075) : Color.black.opacity(0.045)
+    }
+    private var pillBackground: Color {
+        isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.05)
+    }
+    private var subtleBorder: Color {
+        isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)
+    }
+    private var accentGold: Color {
+        isDark ? Color(red: 0.94, green: 0.72, blue: 0.28) : Color(red: 0.78, green: 0.54, blue: 0.10)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             header
+            if !chat.messages.isEmpty {
+                Divider().opacity(isDark ? 0.45 : 0.7)
+            }
             if chat.messages.isEmpty { welcome } else { conversation }
             composer
                 .padding(.horizontal, 26)
@@ -39,9 +75,13 @@ struct AIChatView: View {
         .frame(minWidth: 600, minHeight: 530)
         .background {
             ZStack {
-                Color(nsColor: .windowBackgroundColor)
-                Rectangle().fill(.regularMaterial)
-                Color.white.opacity(0.23)
+                canvasBackground
+                RadialGradient(
+                    colors: [accentGold.opacity(isDark ? 0.045 : 0.03), .clear],
+                    center: .top,
+                    startRadius: 20,
+                    endRadius: 420
+                )
             }
             .ignoresSafeArea()
         }
@@ -58,7 +98,7 @@ struct AIChatView: View {
             get: { attachmentError != nil },
             set: { if !$0 { attachmentError = nil } }
         )) {
-            Button("OK") { attachmentError = nil }
+            Button(tr("startup.ok")) { attachmentError = nil }
         } message: {
             Text(attachmentError ?? "")
         }
@@ -77,6 +117,78 @@ struct AIChatView: View {
             .padding(20)
             .frame(minWidth: 520, minHeight: 420)
         }
+        .sheet(item: $textPreview) { preview in
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    Image(systemName: preview.symbol)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(preview.tint)
+                        .frame(width: 28, height: 28)
+                        .background(preview.tint.opacity(isDark ? 0.20 : 0.14),
+                                    in: RoundedRectangle(cornerRadius: 8))
+                    Text(preview.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Spacer()
+                    Button(tr("ai.chat.closePreview")) { textPreview = nil }
+                }
+                Divider()
+                if let selection = preview.selection?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !selection.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(tr("ai.chat.selection"), systemImage: "text.quote")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                        ViewThatFits(in: .vertical) {
+                            Text(selection)
+                                .font(.system(size: 12.5))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                            ScrollView {
+                                Text(selection)
+                                    .font(.system(size: 12.5))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .textSelection(.enabled)
+                            }
+                            .frame(height: 120)
+                        }
+                    }
+                    .padding(12)
+                    .background(Color.accentColor.opacity(isDark ? 0.12 : 0.08),
+                                in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(Color.accentColor.opacity(0.25)))
+                }
+                if !preview.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let bodySource: String = {
+                        guard preview.renderMarkdown else { return preview.content }
+                        let stripped = NotesSearchItem.strippingDuplicateTitle(
+                            preview.content, title: preview.title
+                        )
+                        return stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? preview.content : stripped
+                    }()
+                    ScrollView {
+                        Group {
+                            if preview.renderMarkdown {
+                                MarkdownMessageView(source: bodySource, baseFontSize: 13)
+                            } else {
+                                Text(bodySource)
+                                    .font(.system(size: 13))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        .padding(14)
+                    }
+                    .background(chipBackground, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(subtleBorder))
+                }
+            }
+            .padding(20)
+            .frame(minWidth: 460, minHeight: 340)
+        }
         .onChange(of: chat.draft) { _, draft in
             showMentions = NotesMention.query(in: draft) != nil
             highlightedMentionID = nil
@@ -84,6 +196,22 @@ struct AIChatView: View {
         }
         .onAppear {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+                let inChatWindow = event.window.map { window in
+                    AppLanguage.allCases.contains { window.title == L10n.tr("ai.chat.title", language: $0) }
+                } ?? false
+                let canHandleChatPaste = draftFocused || (
+                    inChatWindow && !showHistory && !showNoteAttachmentPicker &&
+                        !showModelPicker && !showMentions &&
+                        imagePreview == nil && textPreview == nil
+                )
+                if canHandleChatPaste,
+                   modifiers == [.command],
+                   (event.charactersIgnoringModifiers?.lowercased() == "v" || event.keyCode == 9),
+                   handlePasteFromPasteboard() {
+                    draftFocused = true
+                    return nil
+                }
                 guard draftFocused else { return event }
                 if showMentions {
                     switch event.keyCode {
@@ -111,15 +239,21 @@ struct AIChatView: View {
     }
 
     private var header: some View {
-        HStack {
-            Label("NoteMark AI", systemImage: "sparkles")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.primary)
+        HStack(spacing: 4) {
+            HStack(spacing: 7) {
+                Image(systemName: "sparkles")
+                    .foregroundStyle(accentGold)
+                Text("NoteMark AI")
+                    .foregroundStyle(.primary)
+            }
+            .font(.system(size: 15, weight: .semibold))
             Spacer()
             Button {
                 showHistory.toggle()
             } label: {
-                Image(systemName: "clock.arrow.circlepath").frame(width: 34, height: 34)
+                Image(systemName: "clock.arrow.circlepath")
+                    .frame(width: 32, height: 32)
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
             }
             .help(tr("ai.chat.history"))
             .accessibilityLabel(tr("ai.chat.history"))
@@ -129,23 +263,28 @@ struct AIChatView: View {
             Button {
                 chat.newConversation()
             } label: {
-                Image(systemName: "plus").frame(width: 34, height: 34)
+                Image(systemName: "plus")
+                    .frame(width: 32, height: 32)
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
             }
             .help(tr("ai.chat.newConversation"))
             .accessibilityLabel(tr("ai.chat.newConversation"))
             .disabled(chat.isSending)
             Button(action: togglePin) {
                 Image(systemName: chat.keepsWindowOnTop ? "pin.fill" : "pin")
-                    .frame(width: 34, height: 34)
+                    .frame(width: 32, height: 32)
                     .foregroundStyle(chat.keepsWindowOnTop
                                      ? Color.accentColor : Color.secondary)
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
             }
             .help(tr(chat.keepsWindowOnTop
                      ? "ai.chat.unpin" : "ai.chat.pin"))
             .accessibilityLabel(tr(chat.keepsWindowOnTop
                                    ? "ai.chat.unpin" : "ai.chat.pin"))
             Button(action: openSettings) {
-                Image(systemName: "gearshape").frame(width: 34, height: 34)
+                Image(systemName: "gearshape")
+                    .frame(width: 32, height: 32)
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
             }
             .help(tr("ai.chat.configure"))
             .accessibilityLabel(tr("ai.chat.configure"))
@@ -154,8 +293,8 @@ struct AIChatView: View {
         .foregroundStyle(.secondary)
         .buttonStyle(.plain)
         .padding(.horizontal, 28)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
     }
 
     private var historyPopover: some View {
@@ -234,15 +373,16 @@ struct AIChatView: View {
     private var welcome: some View {
         VStack(spacing: 12) {
             Image(systemName: "note.text")
-                .font(.system(size: 47, weight: .ultraLight))
-                .foregroundStyle(.secondary)
-                .frame(width: 74, height: 74)
-                .background(.white.opacity(0.3), in: RoundedRectangle(cornerRadius: 20))
+                .font(.system(size: 36, weight: .light))
+                .foregroundStyle(accentGold)
+                .frame(width: 72, height: 72)
+                .background(cardBackground, in: RoundedRectangle(cornerRadius: 20))
                 .overlay(RoundedRectangle(cornerRadius: 20)
-                    .strokeBorder(Color.primary.opacity(0.08)))
+                    .strokeBorder(subtleBorder))
+                .shadow(color: .black.opacity(isDark ? 0.28 : 0.06), radius: 12, y: 4)
                 .padding(.bottom, 8)
             Text(tr("ai.chat.welcome"))
-                .font(.system(size: 29, weight: .semibold))
+                .font(.system(size: 28, weight: .semibold))
             Text(tr(chat.attachedNotes.isEmpty
                     ? "ai.chat.subtitleNoNote" : "ai.chat.subtitle"))
                 .font(.system(size: 14))
@@ -319,10 +459,11 @@ struct AIChatView: View {
                     MarkdownMessageView(source: message.text)
                         .padding(16)
                         .frame(maxWidth: 640, alignment: .leading)
-                        .background(.white.opacity(0.72),
+                        .background(cardBackground,
                                     in: RoundedRectangle(cornerRadius: 17))
                         .overlay(RoundedRectangle(cornerRadius: 17)
-                            .strokeBorder(Color.primary.opacity(0.06)))
+                            .strokeBorder(subtleBorder))
+                        .shadow(color: .black.opacity(isDark ? 0.18 : 0.04), radius: 8, y: 2)
                 }
                 Spacer(minLength: 60)
             }
@@ -335,13 +476,15 @@ struct AIChatView: View {
             HStack(spacing: 6) {
                 ForEach(0..<3) { index in
                     Circle()
-                        .fill(Color.secondary.opacity(index == active ? 0.8 : 0.3))
+                        .fill(Color.secondary.opacity(index == active ? 0.85 : 0.3))
                         .frame(width: 7, height: 7)
                 }
             }
             .padding(.horizontal, 17)
             .padding(.vertical, 14)
-            .background(.white.opacity(0.72), in: RoundedRectangle(cornerRadius: 17))
+            .background(cardBackground, in: RoundedRectangle(cornerRadius: 17))
+            .overlay(RoundedRectangle(cornerRadius: 17)
+                .strokeBorder(subtleBorder))
         }
     }
 
@@ -350,44 +493,88 @@ struct AIChatView: View {
         !(message.fileReferences ?? []).isEmpty ||
         !(message.imageReferences ?? []).isEmpty ||
         !(message.noteTitles ?? []).isEmpty || message.noteTitle != nil ||
-        !(message.fileNames ?? []).isEmpty || !(message.imageNames ?? []).isEmpty
+        !(message.fileNames ?? []).isEmpty || !(message.imageNames ?? []).isEmpty ||
+        message.selectionPreview != nil
     }
 
     private func attachmentGallery(_ message: AIChatEntry) -> some View {
-        GeometryReader { geometry in
+        let selectionSnippet = message.selectionPreview
+            .map { collapsedSnippet($0) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+        let hasNoteCard = !(message.noteReferences ?? []).isEmpty ||
+            !(message.noteTitles ?? []).isEmpty ||
+            message.noteTitle != nil
+        return GeometryReader { geometry in
             ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 9) {
-                    if let refs = message.noteReferences {
+                HStack(alignment: .center, spacing: 8) {
+                    if let refs = message.noteReferences, !refs.isEmpty {
                         ForEach(refs.indices, id: \.self) { index in
                             let ref = refs[index]
-                            previewCard(title: ref.title, detail: ref.preview,
-                                        symbol: "note.text", enabled: true) {
+                            let cardSelection = index == 0 ? selectionSnippet : nil
+                            let rawSelection = index == 0 ? message.selectionPreview : nil
+                            previewCard(title: ref.title.isEmpty ? tr("ai.chat.currentNote") : ref.title,
+                                        detail: noteCardSubtitle(title: ref.title, content: ref.preview),
+                                        selectionDetail: cardSelection,
+                                        symbol: "note.text",
+                                        tint: accentGold,
+                                        enabled: true) {
                                 openNote(ref)
                             }
-                            .help(noteHelp(ref.title, ref.preview))
+                            .help(noteHelp(ref.title, ref.preview, selection: rawSelection))
                         }
                     } else if let titles = message.noteTitles, !titles.isEmpty {
                         ForEach(titles.indices, id: \.self) { index in
-                            previewCard(title: titles[index], detail: "",
-                                        symbol: "note.text", enabled: false) {}
+                            let cardSelection = index == 0 ? selectionSnippet : nil
+                            previewCard(title: titles[index],
+                                        detail: tr("ai.chat.noteBadge"),
+                                        selectionDetail: cardSelection,
+                                        symbol: "note.text",
+                                        tint: accentGold,
+                                        enabled: false) {}
                         }
                     } else if let title = message.noteTitle {
-                        previewCard(title: title, detail: "", symbol: "note.text",
+                        previewCard(title: title,
+                                    detail: tr("ai.chat.noteBadge"),
+                                    selectionDetail: selectionSnippet,
+                                    symbol: "note.text",
+                                    tint: accentGold,
                                     enabled: false) {}
+                    } else if let selection = message.selectionPreview {
+                        previewCard(title: tr("ai.chat.selection"),
+                                    detail: "",
+                                    selectionDetail: selectionSnippet,
+                                    symbol: "text.quote",
+                                    tint: .accentColor,
+                                    enabled: true) {
+                            textPreview = AttachmentTextPreview(
+                                title: tr("ai.chat.selection"),
+                                symbol: "text.quote",
+                                tint: .accentColor,
+                                content: "",
+                                selection: selection
+                            )
+                        }
+                        .help(selection)
                     }
                     if let refs = message.fileReferences {
                         ForEach(refs.indices, id: \.self) { index in
                             let ref = refs[index]
-                            previewCard(title: ref.name, detail: ref.preview,
-                                        symbol: "doc.text", enabled: true) {
+                            previewCard(title: ref.name,
+                                        detail: collapsedSnippet(ref.preview),
+                                        symbol: "doc.text",
+                                        tint: .teal,
+                                        enabled: true) {
                                 openFile(ref.archivedPath ?? ref.path)
                             }
                             .help(noteHelp(ref.path, ref.preview))
                         }
                     } else {
                         ForEach((message.fileNames ?? []).indices, id: \.self) { index in
-                            previewCard(title: message.fileNames?[index] ?? "", detail: "",
-                                        symbol: "doc.text", enabled: false) {}
+                            previewCard(title: message.fileNames?[index] ?? "",
+                                        detail: "",
+                                        symbol: "doc.text",
+                                        tint: .teal,
+                                        enabled: false) {}
                         }
                     }
                     imageCards(message)
@@ -397,7 +584,7 @@ struct AIChatView: View {
             }
             .scrollIndicators(.hidden)
         }
-        .frame(height: 84)
+        .frame(height: hasNoteCard || !(message.fileNames ?? []).isEmpty || !(message.imageNames ?? []).isEmpty || message.selectionPreview != nil ? 62 : 0)
     }
 
     @ViewBuilder
@@ -420,36 +607,37 @@ struct AIChatView: View {
                     }
                 } else {
                     previewCard(title: name, detail: "", symbol: "photo",
-                                enabled: false) {}
+                                tint: .blue, enabled: false) {}
                 }
             }
         }
     }
 
-    private func previewCard(title: String, detail: String, symbol: String,
-                             enabled: Bool, action: @escaping () -> Void) -> some View {
+    private func previewCard(title: String, detail: String, selectionDetail: String? = nil,
+                             symbol: String, tint: Color, enabled: Bool,
+                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 9) {
                 Image(systemName: symbol)
-                    .font(.system(size: 15))
-                    .foregroundStyle(Color.accentColor)
-                Spacer(minLength: 0)
-                Text(title)
-                    .font(.system(size: 10, weight: .semibold))
-                    .lineLimit(2)
-                if !detail.isEmpty {
-                    Text(detail)
-                        .font(.system(size: 9))
-                        .foregroundStyle(.secondary)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(tint)
+                    .frame(width: 28, height: 28)
+                    .background(tint.opacity(isDark ? 0.20 : 0.14),
+                                in: RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
+                    cardSubtitleLine(subtitle: detail, selectionDetail: selectionDetail)
                 }
             }
-            .frame(width: 64, height: 64, alignment: .leading)
-            .padding(7)
-            .background(.white.opacity(0.85),
-                        in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.primary.opacity(0.08)))
+            .frame(minWidth: 140, maxWidth: 220, alignment: .leading)
+            .frame(height: 50)
+            .padding(.horizontal, 10)
+            .background(cardBackground, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(subtleBorder))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -464,11 +652,12 @@ struct AIChatView: View {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: 78, height: 78)
+                        .frame(width: 68, height: 50)
                         .clipped()
                 } else {
                     Image(systemName: "photo")
-                        .frame(width: 78, height: 78)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 68, height: 50)
                 }
                 Text(name)
                     .font(.system(size: 9, weight: .medium))
@@ -476,47 +665,104 @@ struct AIChatView: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 5)
-                    .padding(.vertical, 3)
-                    .background(.black.opacity(0.46))
+                    .padding(.vertical, 2)
+                    .background(.black.opacity(0.55))
             }
-            .frame(width: 78, height: 78)
-            .background(.white.opacity(0.85))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.primary.opacity(0.08)))
+            .frame(width: 68, height: 50)
+            .background(cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(subtleBorder))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 13) {
+        VStack(alignment: .leading, spacing: 12) {
             if !chat.attachedNotes.isEmpty || !chat.attachedFiles.isEmpty ||
                 !chat.attachedImages.isEmpty || chat.attachedSelection != nil {
+                let pendingSelection = chat.attachedSelection
+                    .map { collapsedSnippet($0) }
+                    .flatMap { $0.isEmpty ? nil : $0 }
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
                         ForEach(chat.attachedNotes.indices, id: \.self) { index in
-                            attachment(title: chat.attachedNotes[index].title,
-                                       symbol: "note.text",
-                                       detail: noteHelp(chat.attachedNotes[index].title,
-                                                        chat.attachedNotes[index].content)) {
-                                chat.attachedNotes.remove(at: index)
-                            }
+                            let note = chat.attachedNotes[index]
+                            let displayTitle = note.title.isEmpty ? tr("ai.chat.currentNote") : note.title
+                            let chipSelection = index == 0 ? pendingSelection : nil
+                            let rawSelection = index == 0 ? chat.attachedSelection : nil
+                            referenceChip(
+                                title: displayTitle,
+                                subtitle: noteCardSubtitle(title: note.title, content: note.content),
+                                selectionDetail: chipSelection,
+                                symbol: "note.text",
+                                tint: accentGold,
+                                helpText: noteHelp(displayTitle, note.content, selection: rawSelection),
+                                inspect: {
+                                    textPreview = AttachmentTextPreview(
+                                        title: displayTitle,
+                                        symbol: "note.text",
+                                        tint: accentGold,
+                                        content: note.content,
+                                        selection: rawSelection,
+                                        renderMarkdown: true
+                                    )
+                                },
+                                remove: {
+                                    chat.attachedNotes.remove(at: index)
+                                    if index == 0 {
+                                        chat.attachedSelection = nil
+                                    }
+                                }
+                            )
+                        }
+                        if chat.attachedNotes.isEmpty, let rawSelection = chat.attachedSelection {
+                            let fallbackTitle = chat.currentNoteTitle ?? tr("ai.chat.selection")
+                            referenceChip(
+                                title: fallbackTitle,
+                                subtitle: "",
+                                selectionDetail: pendingSelection,
+                                symbol: "note.text",
+                                tint: accentGold,
+                                helpText: noteHelp(fallbackTitle, "", selection: rawSelection),
+                                inspect: {
+                                    textPreview = AttachmentTextPreview(
+                                        title: fallbackTitle,
+                                        symbol: "note.text",
+                                        tint: accentGold,
+                                        content: "",
+                                        selection: rawSelection
+                                    )
+                                },
+                                remove: {
+                                    chat.attachedSelection = nil
+                                }
+                            )
                         }
                         ForEach(chat.attachedFiles) { file in
-                            attachment(title: file.name, symbol: "doc.text",
-                                       detail: noteHelp(file.url.path, file.text)) {
-                                chat.attachedFiles.removeAll { $0.id == file.id }
-                            }
+                            let snippet = collapsedSnippet(file.text)
+                            referenceChip(
+                                title: file.name,
+                                subtitle: snippet.isEmpty ? file.url.deletingLastPathComponent().lastPathComponent : snippet,
+                                symbol: "doc.text",
+                                tint: .teal,
+                                helpText: noteHelp(file.url.path, file.text),
+                                inspect: {
+                                    textPreview = AttachmentTextPreview(
+                                        title: file.name,
+                                        symbol: "doc.text",
+                                        tint: .teal,
+                                        content: file.text
+                                    )
+                                },
+                                remove: {
+                                    chat.attachedFiles.removeAll { $0.id == file.id }
+                                }
+                            )
                         }
                         ForEach(chat.attachedImages) { image in
                             pendingImage(image)
-                        }
-                        if chat.attachedSelection != nil {
-                            attachment(title: tr("ai.chat.selection"),
-                                       symbol: "text.quote") {
-                                chat.attachedSelection = nil
-                            }
                         }
                     }
                 }
@@ -526,13 +772,14 @@ struct AIChatView: View {
                 if chat.draft.isEmpty {
                     Text(tr("ai.chat.placeholder"))
                         .font(.system(size: 15))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Color.secondary.opacity(isDark ? 0.78 : 0.65))
                         .padding(.leading, 5)
                         .padding(.top, 7)
                         .allowsHitTesting(false)
                 }
                 TextEditor(text: $chat.draft)
                     .font(.system(size: 15))
+                    .foregroundStyle(.primary)
                     .scrollContentBackground(.hidden)
                     .focused($draftFocused)
                     .popover(isPresented: $showMentions, arrowEdge: .top) {
@@ -560,9 +807,11 @@ struct AIChatView: View {
                     }
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.primary)
                         .frame(width: 33, height: 33)
-                        .background(.white.opacity(0.5), in: Circle())
+                        .background(pillBackground, in: Circle())
+                        .overlay(Circle().strokeBorder(subtleBorder))
                 }
                 .buttonStyle(.plain)
                 .help(tr("ai.chat.addAttachment"))
@@ -587,10 +836,11 @@ struct AIChatView: View {
                     Task { await chat.send() }
                 } label: {
                     Image(systemName: "arrow.up")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(canSend ? Color.accentColor : Color.gray.opacity(0.55),
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(canSend ? .white : Color.secondary.opacity(0.7))
+                        .frame(width: 34, height: 34)
+                        .background(canSend ? Color.accentColor
+                                    : (isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)),
                                     in: Circle())
                 }
                 .buttonStyle(.plain)
@@ -599,64 +849,93 @@ struct AIChatView: View {
                 .accessibilityLabel(tr("ai.chat.send"))
             }
         }
-        .padding(17)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26))
-        .overlay(RoundedRectangle(cornerRadius: 26)
-            .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1))
-        .shadow(color: .black.opacity(0.05), radius: 18, y: 7)
+        .padding(16)
+        .background(cardBackground, in: RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22)
+            .strokeBorder(isDropTargeted
+                          ? Color.accentColor
+                          : (draftFocused
+                             ? Color.accentColor.opacity(isDark ? 0.6 : 0.45)
+                             : subtleBorder),
+                          lineWidth: isDropTargeted ? 1.8 : 1))
+        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted, perform: handleDrop)
+        .shadow(color: .black.opacity(isDark ? 0.35 : 0.08), radius: 18, y: 6)
     }
 
-    private func attachment(title: String, symbol: String, detail: String = "",
-                            remove: @escaping () -> Void) -> some View {
-        ZStack(alignment: .topTrailing) {
-            Image(systemName: symbol)
-                .font(.system(size: 18))
-                .foregroundStyle(.secondary)
-                .frame(width: 40, height: 40)
-                .background(.white.opacity(0.57),
-                            in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9)
-                    .strokeBorder(Color.primary.opacity(0.06)))
+    private func referenceChip(title: String, subtitle: String, selectionDetail: String? = nil,
+                               symbol: String, tint: Color, helpText: String,
+                               inspect: @escaping () -> Void,
+                               remove: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Button(action: inspect) {
+                HStack(spacing: 8) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(tint)
+                        .frame(width: 26, height: 26)
+                        .background(tint.opacity(isDark ? 0.20 : 0.14),
+                                    in: RoundedRectangle(cornerRadius: 7))
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(title)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        cardSubtitleLine(subtitle: subtitle, selectionDetail: selectionDetail)
+                    }
+                    .frame(minWidth: 56, maxWidth: 155, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             Button(action: remove) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .semibold))
+                    .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
-                    .background(.regularMaterial, in: Circle())
+                    .frame(width: 18, height: 18)
+                    .background(Color.primary.opacity(isDark ? 0.12 : 0.08), in: Circle())
             }
             .buttonStyle(.plain)
             .help(tr("ai.chat.removeAttachment"))
             .accessibilityLabel(tr("ai.chat.removeAttachment"))
-            .offset(x: 5, y: -5)
         }
-        .padding(5)
-        .help(detail.isEmpty ? title : detail)
+        .frame(height: 44)
+        .padding(.leading, 9)
+        .padding(.trailing, 8)
+        .background(chipBackground, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11)
+            .strokeBorder(subtleBorder))
+        .help(helpText)
         .accessibilityLabel(title)
     }
 
     private func pendingImage(_ image: AIImageAttachment) -> some View {
         ZStack(alignment: .topTrailing) {
             Button {
-                openImage(name: image.name, path: image.url.path,
+                openImage(name: image.name, path: image.url?.path ?? "",
                           dataURL: image.dataURL)
             } label: {
-                thumbnail(image.thumbnailDataURL, size: 40)
+                thumbnail(image.thumbnailDataURL, size: 44)
+                    .overlay(RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(subtleBorder))
             }
             .buttonStyle(.plain)
-            .help(image.url.path)
+            .help(image.url?.path ?? image.name)
             Button {
                 chat.attachedImages.removeAll { $0.id == image.id }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(.white)
                     .frame(width: 16, height: 16)
-                    .background(.regularMaterial, in: Circle())
+                    .background(Color.black.opacity(0.68), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(tr("ai.chat.removeAttachment"))
-            .offset(x: 5, y: -5)
+            .offset(x: 4, y: -4)
         }
-        .padding(5)
+        .padding(.top, 4)
+        .padding(.trailing, 4)
     }
 
     private func thumbnail(_ dataURL: String, size: CGFloat) -> some View {
@@ -665,11 +944,22 @@ struct AIChatView: View {
                 Image(nsImage: image).resizable().scaledToFill()
             } else {
                 Image(systemName: "photo").resizable().scaledToFit()
-                    .padding(15).foregroundStyle(.secondary)
+                    .padding(12).foregroundStyle(.secondary)
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func collapsedSnippet(_ text: String) -> String {
+        text.components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    private func noteCardSubtitle(title: String, content: String) -> String {
+        let joined = NotesSearchItem.makePreviewSnippet(title: title, content: content)
+        return joined.isEmpty ? tr("ai.chat.noteBadge") : joined
     }
 
     private func image(from dataURL: String) -> NSImage? {
@@ -679,9 +969,39 @@ struct AIChatView: View {
         return NSImage(data: data)
     }
 
-    private func noteHelp(_ name: String, _ content: String) -> String {
+    @ViewBuilder
+    private func cardSubtitleLine(subtitle: String, selectionDetail: String?) -> some View {
+        if let selectionDetail, !selectionDetail.isEmpty {
+            HStack(spacing: 3) {
+                Image(systemName: "text.quote")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text("“\(selectionDetail)”")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        } else if !subtitle.isEmpty {
+            Text(subtitle)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private func noteHelp(_ name: String, _ content: String, selection: String? = nil) -> String {
+        var parts: [String] = [name]
+        if let selection {
+            let trimmedSelection = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedSelection.isEmpty {
+                parts.append("“\(trimmedSelection.prefix(160))”")
+            }
+        }
         let snippet = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        return snippet.isEmpty ? name : "\(name)\n\n\(snippet.prefix(200))"
+        if !snippet.isEmpty {
+            parts.append(String(snippet.prefix(200)))
+        }
+        return parts.joined(separator: "\n\n")
     }
 
     private func openNote(_ reference: AIChatNoteReference) {
@@ -751,7 +1071,7 @@ struct AIChatView: View {
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
             do { chat.attachedFiles.append(try AILocalFileAttachment(url: url)) }
-            catch { chat.errorMessage = "\(url.lastPathComponent): \(error.localizedDescription)" }
+            catch { chat.errorMessage = "\(url.lastPathComponent): \(AIErrorMessage.text(error, language: language))" }
         }
     }
 
@@ -762,8 +1082,100 @@ struct AIChatView: View {
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
             do { chat.attachedImages.append(try AIImageAttachment(url: url)) }
-            catch { chat.errorMessage = "\(url.lastPathComponent): \(error.localizedDescription)" }
+            catch { chat.errorMessage = "\(url.lastPathComponent): \(AIErrorMessage.text(error, language: language))" }
         }
+    }
+
+    private func appendImported(
+        files: [AILocalFileAttachment],
+        images: [AIImageAttachment],
+        errors: [String]
+    ) {
+        var addedAny = false
+        for file in files where !chat.attachedFiles.contains(where: { $0.url == file.url }) {
+            chat.attachedFiles.append(file)
+            addedAny = true
+        }
+        for image in images {
+            if let url = image.url, chat.attachedImages.contains(where: { $0.url == url }) {
+                continue
+            }
+            chat.attachedImages.append(image)
+            addedAny = true
+        }
+        if let firstError = errors.first {
+            chat.errorMessage = firstError
+        } else if addedAny {
+            chat.errorMessage = nil
+        }
+    }
+
+    private func attachURLs(_ urls: [URL]) {
+        let result = AIPasteboardImporter.importURLs(urls)
+        appendImported(files: result.files, images: result.images, errors: result.errors)
+    }
+
+    private func attachImageData(_ data: Data) {
+        do {
+            let image = try AIPasteboardImporter.importImageData(data)
+            appendImported(files: [], images: [image], errors: [])
+        } catch {
+            chat.errorMessage = AIErrorMessage.text(error, language: language)
+        }
+    }
+
+    private func handlePasteFromPasteboard() -> Bool {
+        switch AIPasteboardImporter.importAttachments(from: .general) {
+        case .none:
+            return false
+        case .imported(let files, let images, let errors):
+            appendImported(files: files, images: images, errors: errors)
+            return true
+        }
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        let validProviders = providers.filter {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) ||
+                $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+        }
+        guard !validProviders.isEmpty else { return false }
+        for provider in validProviders {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
+                    let droppedURL: URL?
+                    if let url = item as? URL {
+                        droppedURL = url
+                    } else if let data = item as? Data {
+                        droppedURL = URL(dataRepresentation: data, relativeTo: nil)
+                    } else if let nsURL = item as? NSURL {
+                        droppedURL = nsURL as URL
+                    } else {
+                        droppedURL = nil
+                    }
+                    let errorMessage = error?.localizedDescription
+                    Task { @MainActor in
+                        if let droppedURL {
+                            attachURLs([droppedURL])
+                        } else if let errorMessage {
+                            chat.errorMessage = errorMessage
+                        }
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, error in
+                    let errorMessage = error?.localizedDescription
+                    Task { @MainActor in
+                        if let data {
+                            attachImageData(data)
+                        } else if let errorMessage {
+                            chat.errorMessage = errorMessage
+                        }
+                    }
+                }
+            }
+        }
+        return true
     }
 
     private var mentionResults: [NotesSearchItem] {
@@ -793,12 +1205,14 @@ struct AIChatView: View {
             showModelPicker.toggle()
         } label: {
             HStack(spacing: 7) {
-                Image(systemName: "sparkles").foregroundStyle(.secondary)
+                Image(systemName: "sparkles")
+                    .foregroundStyle(accentGold)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(chat.currentChoice.map {
                         $0.model.name.isEmpty ? $0.model.modelID : $0.model.name
                     } ?? tr("ai.chat.noModel"))
                         .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
                     if let choice = chat.currentChoice {
                         Text(choice.provider.name)
                             .font(.system(size: 10))
@@ -808,10 +1222,12 @@ struct AIChatView: View {
                 .fixedSize(horizontal: true, vertical: true)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
-            .background(.white.opacity(0.5), in: Capsule())
+            .background(pillBackground, in: Capsule())
+            .overlay(Capsule().strokeBorder(subtleBorder))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

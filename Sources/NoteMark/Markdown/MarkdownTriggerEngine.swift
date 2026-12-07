@@ -29,11 +29,11 @@ struct MarkdownTriggerEngine {
     mutating func observe(
         _ context: EditingContext,
         enabledCommands: Set<FormattingCommand>,
-        enabledDividerMarkers: Set<String> = ["--- ", "*** ", "___ "]
+        enabledDividerMarkers: Set<String> = ["*** ", "___ "]
     ) -> MarkdownTrigger? {
         guard context.selectedRange.length == 0,
               let trigger = MarkdownTrigger.all.first(where: {
-                  $0.literal == context.currentLine &&
+                  $0.matches(line: context.currentLine) &&
                   enabledCommands.contains($0.command) &&
                   ($0.command != .divider || enabledDividerMarkers.contains($0.literal))
               }) else {

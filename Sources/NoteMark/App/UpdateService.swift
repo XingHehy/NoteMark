@@ -397,19 +397,20 @@ private enum UpdateInstallError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .targetNotWritable(let path):
-            "Cannot write to \(path). Move NoteMark to Applications or update manually."
+            String(format: L10n.tr("update.error.notWritable"), path)
         case .downloadFailed(let status):
-            status.map { "Download failed (HTTP \($0))." } ?? "Download failed."
+            status.map { String(format: L10n.tr("update.error.downloadHTTP"), $0) }
+                ?? L10n.tr("update.error.downloadFailed")
         case .checksumUnavailable:
-            "Could not verify the update checksum."
+            L10n.tr("update.error.checksumUnavailable")
         case .checksumMismatch:
-            "Downloaded archive failed SHA-256 verification."
+            L10n.tr("update.error.checksumMismatch")
         case .extractionFailed:
-            "Could not extract the downloaded update archive."
+            L10n.tr("update.error.extractionFailed")
         case .invalidBundle:
-            "Downloaded archive does not contain a valid NoteMark.app."
+            L10n.tr("update.error.invalidBundle")
         case .invalidSignature:
-            "Downloaded NoteMark.app failed code signature verification."
+            L10n.tr("update.error.invalidSignature")
         }
     }
 }

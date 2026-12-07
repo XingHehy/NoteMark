@@ -18,7 +18,12 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 }
 
 enum L10n {
-    static func tr(_ key: String, language: AppLanguage) -> String {
+    static var current: AppLanguage {
+        AppLanguage(rawValue: UserDefaults.standard.string(forKey: "appLanguage") ?? "system")
+            ?? .system
+    }
+
+    static func tr(_ key: String, language: AppLanguage = L10n.current) -> String {
         let path = Bundle.main.path(forResource: language.localeCode, ofType: "lproj")
             ?? Bundle.main.path(forResource: "en", ofType: "lproj")
         guard let path, let bundle = Bundle(path: path) else { return key }

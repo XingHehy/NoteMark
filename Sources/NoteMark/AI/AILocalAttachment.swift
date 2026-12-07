@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import PDFKit
+import UniformTypeIdentifiers
 
 struct AILocalFileAttachment: Identifiable {
     let id = UUID()
@@ -35,16 +36,22 @@ struct AILocalFileAttachment: Identifiable {
 
 struct AIImageAttachment: Identifiable {
     let id = UUID()
-    let url: URL
+    let url: URL?
     let name: String
     let dataURL: String
     let thumbnailDataURL: String
 
     init(url: URL) throws {
+        guard let source = NSImage(contentsOf: url) else {
+            throw AttachmentError.unreadable
+        }
+        try self.init(image: source, name: url.lastPathComponent, url: url)
+    }
+
+    init(image source: NSImage, name: String, url: URL? = nil) throws {
         self.url = url
-        name = url.lastPathComponent
-        guard let source = NSImage(contentsOf: url),
-              source.size.width > 0, source.size.height > 0 else {
+        self.name = name
+        guard source.size.width > 0, source.size.height > 0 else {
             throw AttachmentError.unreadable
         }
         let jpeg = try Self.jpegData(source, maxDimension: 1600, quality: 0.78)
@@ -52,6 +59,14 @@ struct AIImageAttachment: Identifiable {
         dataURL = "data:image/jpeg;base64," + jpeg.base64EncodedString()
         let thumbnail = try Self.jpegData(source, maxDimension: 120, quality: 0.65)
         thumbnailDataURL = "data:image/jpeg;base64," + thumbnail.base64EncodedString()
+    }
+
+    static func isImageFile(_ url: URL) -> Bool {
+        if let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType,
+           type.conforms(to: .image) {
+            return true
+        }
+        return UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
     }
 
     private static func jpegData(_ source: NSImage, maxDimension: CGFloat,
@@ -74,13 +89,116 @@ struct AIImageAttachment: Identifiable {
 }
 
 enum AttachmentError: LocalizedError {
-    case unreadable, empty, tooLarge
+    case unreadable, empty, tooLarge, directory
 
     var errorDescription: String? {
         switch self {
-        case .unreadable: "The selected file cannot be read as text or an image."
-        case .empty: "The selected file has no readable text."
-        case .tooLarge: "The selected file is too large."
+        case .unreadable: L10n.tr("attachment.error.unreadable")
+        case .empty: L10n.tr("attachment.error.empty")
+        case .tooLarge: L10n.tr("attachment.error.tooLarge")
+        case .directory: L10n.tr("attachment.error.directory")
         }
+    }
+}
+
+enum AIPasteboardImporter {
+    enum PasteResult {
+        case none
+        case imported(files: [AILocalFileAttachment], images: [AIImageAttachment], errors: [String])
+    }
+
+    private static let rasterTypes: [NSPasteboard.PasteboardType] = [
+        .png,
+        NSPasteboard.PasteboardType("public.jpeg"),
+        NSPasteboard.PasteboardType("public.heic"),
+        NSPasteboard.PasteboardType("public.webp"),
+        .tiff
+    ]
+
+    static func importURLs(_ urls: [URL]) -> (files: [AILocalFileAttachment], images: [AIImageAttachment], errors: [String]) {
+        var files: [AILocalFileAttachment] = []
+        var images: [AIImageAttachment] = []
+        var errors: [String] = []
+
+        for url in urls {
+            var isDirectory = ObjCBool(false)
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+                errors.append("\(url.lastPathComponent): \(AttachmentError.unreadable.localizedDescription)")
+                continue
+            }
+            if isDirectory.boolValue {
+                errors.append("\(url.lastPathComponent): \(AttachmentError.directory.localizedDescription)")
+                continue
+            }
+            do {
+                if AIImageAttachment.isImageFile(url) {
+                    images.append(try AIImageAttachment(url: url))
+                } else {
+                    files.append(try AILocalFileAttachment(url: url))
+                }
+            } catch {
+                errors.append("\(url.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        return (files, images, errors)
+    }
+
+    static func importImageData(_ data: Data, name: String? = nil) throws -> AIImageAttachment {
+        guard let image = NSImage(data: data) else {
+            throw AttachmentError.unreadable
+        }
+        return try AIImageAttachment(image: image, name: name ?? defaultPastedImageName())
+    }
+
+    static func importAttachments(from pasteboard: NSPasteboard = .general) -> PasteResult {
+        // Check copied file URLs before raster types so Finder's document-icon TIFF is ignored.
+        if let urls = pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL], !urls.isEmpty {
+            let result = importURLs(urls)
+            return .imported(files: result.files, images: result.images, errors: result.errors)
+        }
+
+        let types = pasteboard.types ?? []
+        guard types.contains(where: { rasterTypes.contains($0) }) else {
+            return .none
+        }
+
+        if types.contains(where: { $0 == .rtf || $0 == .rtfd }),
+           let text = pasteboard.string(forType: .string)?
+               .replacingOccurrences(of: "\u{FFFC}", with: "")
+               .trimmingCharacters(in: .whitespacesAndNewlines),
+           !text.isEmpty {
+            return .none
+        }
+
+        guard let image = loadRasterImage(from: pasteboard) else {
+            return .none
+        }
+
+        do {
+            let attachment = try AIImageAttachment(image: image, name: defaultPastedImageName())
+            return .imported(files: [], images: [attachment], errors: [])
+        } catch {
+            return .imported(files: [], images: [], errors: [error.localizedDescription])
+        }
+    }
+
+    static func defaultPastedImageName(now: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HHmmss"
+        return "image-\(formatter.string(from: now)).jpg"
+    }
+
+    private static func loadRasterImage(from pasteboard: NSPasteboard) -> NSImage? {
+        for type in rasterTypes {
+            if let data = pasteboard.data(forType: type),
+               let image = NSImage(data: data) {
+                return image
+            }
+        }
+        return NSImage(pasteboard: pasteboard)
     }
 }

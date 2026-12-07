@@ -28,13 +28,34 @@ final class NotesLibraryModel: ObservableObject {
     }
 
     func matches(_ query: String, limit: Int = 60) -> [NotesSearchItem] {
+        Self.filterAndSort(items, query: query, limit: limit)
+    }
+
+    nonisolated static func filterAndSort(
+        _ items: [NotesSearchItem],
+        query: String,
+        limit: Int = 60
+    ) -> [NotesSearchItem] {
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let candidates = search.isEmpty ? items : items.filter { $0.matches(search) }
+        guard !search.isEmpty else {
+            return Array(items.sorted { $0.precedesInDefaultOrder($1) }.prefix(limit))
+        }
+        let candidates = items.filter { $0.matches(search) }
         return Array(candidates.sorted { first, second in
-            let left = first.title.range(of: search, options: [.anchored, .caseInsensitive]) != nil
-            let right = second.title.range(of: search, options: [.anchored, .caseInsensitive]) != nil
-            if left != right { return left }
-            return first.title.localizedStandardCompare(second.title) == .orderedAscending
+            let leftTier = matchTier(for: first, query: search)
+            let rightTier = matchTier(for: second, query: search)
+            if leftTier != rightTier { return leftTier < rightTier }
+            return first.precedesInDefaultOrder(second)
         }.prefix(limit))
+    }
+
+    private nonisolated static func matchTier(for item: NotesSearchItem, query: String) -> Int {
+        if item.title.range(of: query, options: [.anchored, .caseInsensitive]) != nil {
+            return 0
+        }
+        if item.title.localizedStandardContains(query) {
+            return 1
+        }
+        return 2
     }
 }

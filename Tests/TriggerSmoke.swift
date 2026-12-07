@@ -33,7 +33,7 @@ enum TriggerSmoke {
         precondition(engine.observe(checklist, enabledCommands: disabled) == nil)
         precondition(engine.observe(checklist, enabledCommands: disabled) == nil)
 
-        let dividerMarkers: Set<String> = ["--- ", "*** ", "___ "]
+        let dividerMarkers: Set<String> = ["*** ", "___ "]
         for marker in dividerMarkers {
             let context = makeContext(marker, caret: (marker as NSString).length)
             var disabledEngine = MarkdownTriggerEngine()
@@ -51,6 +51,40 @@ enum TriggerSmoke {
             precondition(enabledEngine.observe(
                 context, enabledCommands: enabled, enabledDividerMarkers: [marker]
             )?.command == .divider)
+        }
+
+        let dividerVariantGroups: [(canonical: String, inputs: [String])] = [
+            ("___ ", ["___ ", "＿＿＿ ", "———— ", "—————— "]),
+            ("*** ", ["*** ", "＊＊＊ ", "＊＊＊\u{3000}"])
+        ]
+        for group in dividerVariantGroups {
+            let others = dividerMarkers.subtracting([group.canonical])
+            for input in group.inputs {
+                let context = makeContext(input, caret: (input as NSString).length)
+                var disabledEngine = MarkdownTriggerEngine()
+                precondition(disabledEngine.observe(
+                    context, enabledCommands: enabled, enabledDividerMarkers: others
+                ) == nil)
+                precondition(disabledEngine.observe(
+                    context, enabledCommands: enabled, enabledDividerMarkers: others
+                ) == nil)
+
+                var enabledEngine = MarkdownTriggerEngine()
+                precondition(enabledEngine.observe(
+                    context, enabledCommands: enabled, enabledDividerMarkers: [group.canonical]
+                ) == nil)
+                let matched = enabledEngine.observe(
+                    context, enabledCommands: enabled, enabledDividerMarkers: [group.canonical]
+                )
+                precondition(matched?.literal == group.canonical && matched?.command == .divider,
+                             "Expected \(group.canonical) for \(input.debugDescription)")
+            }
+        }
+        for nonDivider in ["— ", "—— ", "--- ", "—- "] {
+            let context = makeContext(nonDivider, caret: (nonDivider as NSString).length)
+            var nonDividerEngine = MarkdownTriggerEngine()
+            precondition(nonDividerEngine.observe(context, enabledCommands: enabled) == nil)
+            precondition(nonDividerEngine.observe(context, enabledCommands: enabled) == nil)
         }
 
         let inlineStyles = Set(InlineStyle.allCases)

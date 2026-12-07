@@ -19,6 +19,10 @@ enum AIErrorMessage {
         case AIClientError.invalidResponse: key = "ai.error.invalidResponse"
         case AIClientError.badGateway(let viaProxy):
             key = viaProxy ? "ai.error.badGatewayProxy" : "ai.error.badGatewayDirect"
+        case AttachmentError.unreadable: key = "attachment.error.unreadable"
+        case AttachmentError.empty: key = "attachment.error.empty"
+        case AttachmentError.tooLarge: key = "attachment.error.tooLarge"
+        case AttachmentError.directory: key = "attachment.error.directory"
         default: return error.localizedDescription
         }
         return L10n.tr(key, language: language)

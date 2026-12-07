@@ -56,5 +56,5 @@ enum AIChatAttachmentStore {
 private enum AttachmentStoreError: LocalizedError {
     case invalidImage
 
-    var errorDescription: String? { "The selected image could not be saved." }
+    var errorDescription: String? { L10n.tr("attachment.error.saveImage") }
 }

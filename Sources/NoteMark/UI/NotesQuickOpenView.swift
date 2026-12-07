@@ -63,18 +63,30 @@ struct NotesQuickOpenView: View {
                                 Button {
                                     selectedID = item.id
                                 } label: {
-                                    HStack {
+                                    HStack(alignment: .top, spacing: 8) {
                                         Image(systemName: "note.text")
                                             .foregroundStyle(.secondary)
+                                            .padding(.top, 2)
                                         VStack(alignment: .leading, spacing: 3) {
-                                            Text(item.title)
-                                                .font(.system(size: 13, weight: .medium))
-                                                .lineLimit(1)
-                                            Text(item.folder)
-                                                .font(.system(size: 10))
-                                                .foregroundStyle(.secondary)
+                                            HStack(spacing: 6) {
+                                                Text(item.title)
+                                                    .font(.system(size: 13, weight: .medium))
+                                                    .lineLimit(1)
+                                                Spacer(minLength: 4)
+                                                if let shortDate = item.shortModifiedDate {
+                                                    Text(shortDate)
+                                                        .font(.system(size: 10))
+                                                        .foregroundStyle(.tertiary)
+                                                }
+                                            }
+                                            let subtitle = item.previewSnippet.isEmpty ? item.folder : item.previewSnippet
+                                            if !subtitle.isEmpty {
+                                                Text(subtitle)
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
                                         }
-                                        Spacer()
                                     }
                                     .padding(10)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -100,14 +112,23 @@ struct NotesQuickOpenView: View {
                         if let selected {
                             Text(selected.title)
                                 .font(.system(size: 18, weight: .semibold))
-                            Text(selected.folder)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
+                            if !selected.detailMetadataLine.isEmpty {
+                                Text(selected.detailMetadataLine)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
                             ScrollView {
-                                Text(selected.text)
-                                    .font(.system(size: 13))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .textSelection(.enabled)
+                                let bodySource = selected.bodyWithoutDuplicateTitle.isEmpty
+                                    ? selected.text
+                                    : selected.bodyWithoutDuplicateTitle
+                                if bodySource.isEmpty {
+                                    Text("—")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                } else {
+                                    MarkdownMessageView(source: bodySource, baseFontSize: 13)
+                                }
                             }
                             Spacer(minLength: 0)
                             HStack {

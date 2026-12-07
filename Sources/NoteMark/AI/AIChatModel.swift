@@ -12,6 +12,7 @@ struct AIChatEntry: Codable, Identifiable {
     let noteReferences: [AIChatNoteReference]?
     let fileReferences: [AIChatFileReference]?
     let imageReferences: [AIChatImageReference]?
+    let selectionPreview: String?
     let createdAt: Date?
     let attachmentOnly: Bool?
 
@@ -21,6 +22,7 @@ struct AIChatEntry: Codable, Identifiable {
          noteReferences: [AIChatNoteReference]? = nil,
          fileReferences: [AIChatFileReference]? = nil,
          imageReferences: [AIChatImageReference]? = nil,
+         selectionPreview: String? = nil,
          createdAt: Date? = Date(), attachmentOnly: Bool? = nil,
          id: UUID = UUID()) {
         self.id = id
@@ -33,6 +35,7 @@ struct AIChatEntry: Codable, Identifiable {
         self.noteReferences = noteReferences
         self.fileReferences = fileReferences
         self.imageReferences = imageReferences
+        self.selectionPreview = selectionPreview
         self.createdAt = createdAt
         self.attachmentOnly = attachmentOnly
     }
@@ -108,6 +111,8 @@ final class AIChatModel: ObservableObject {
     }
     private var conversation: [OpenAICompatibleClient.Message] = []
     private var defaultNote: AINoteAttachment?
+    private var preparedRawNoteContent: String?
+    private var noteEnrichmentTask: Task<Void, Never>?
     @Published private(set) var preferredChoiceID: String?
     private let historyRepository = AIChatHistoryRepository.shared
     private var historyObserver: AnyCancellable?
@@ -130,15 +135,44 @@ final class AIChatModel: ObservableObject {
 
     func prepare(note: AINoteAttachment?, selection: String?, instruction: String? = nil) {
         guard !isSending else { return }
-        if defaultNote != note {
+        let noteChanged = note?.noteID != nil
+            ? (defaultNote != note)
+            : (preparedRawNoteContent != note?.content)
+        if noteChanged {
+            noteEnrichmentTask?.cancel()
+            noteEnrichmentTask = nil
             newConversation()
+            preparedRawNoteContent = note?.content
+            defaultNote = note
+            if messages.isEmpty { attachedNotes = note.map { [$0] } ?? [] }
+        } else {
+            if defaultNote == nil, let note {
+                defaultNote = note
+            }
+            if messages.isEmpty, attachedNotes.isEmpty, let activeDefault = defaultNote ?? note {
+                attachedNotes = [activeDefault]
+            }
         }
-        defaultNote = note
-        if messages.isEmpty { attachedNotes = note.map { [$0] } ?? [] }
         attachedSelection = selection
         errorMessage = nil
         if let instruction {
             draft = instruction
+        }
+        if let note, note.noteID == nil, defaultNote?.noteID == nil, !note.title.isEmpty {
+            noteEnrichmentTask?.cancel()
+            noteEnrichmentTask = Task { [weak self] in
+                guard let item = try? await NotesSearchService.loadNote(
+                    matchingTitle: note.title,
+                    plainText: note.content
+                ), !Task.isCancelled, let self else { return }
+                let enriched = AINoteAttachment(item: item)
+                if self.defaultNote == note {
+                    self.defaultNote = enriched
+                }
+                if let idx = self.attachedNotes.firstIndex(of: note) {
+                    self.attachedNotes[idx] = enriched
+                }
+            }
         }
     }
 
@@ -154,6 +188,11 @@ final class AIChatModel: ObservableObject {
     var currentChoice: AIModelChoice? {
         preferredChoiceID.flatMap { AIProviderStore.shared.choice(id: $0) }
             ?? AIProviderStore.shared.defaultChoice
+    }
+
+    var currentNoteTitle: String? {
+        let title = defaultNote?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return title.isEmpty ? nil : title
     }
 
     func attachCurrentNote() {
@@ -183,6 +222,8 @@ final class AIChatModel: ObservableObject {
 
     func openHistory(_ id: UUID) {
         guard !isSending, let session = history.first(where: { $0.id == id }) else { return }
+        noteEnrichmentTask?.cancel()
+        noteEnrichmentTask = nil
         activeSessionID = id
         messages = session.messages
         conversation = session.conversation
@@ -282,11 +323,15 @@ final class AIChatModel: ObservableObject {
                                     archivedPath: archivedFiles[index])
             },
             imageReferences: images.enumerated().map { index, image in
-                AIChatImageReference(name: image.name, path: image.url.path,
+                AIChatImageReference(name: image.name, path: image.url?.path ?? "",
                                      thumbnailDataURL: image.thumbnailDataURL,
                                      conversationIndex: userConversationIndex,
                                      imageIndex: index,
                                      archivedPath: archivedImages[index])
+            },
+            selectionPreview: selection.flatMap {
+                let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : String(trimmed.prefix(240))
             },
             attachmentOnly: text.isEmpty,
             id: entryID

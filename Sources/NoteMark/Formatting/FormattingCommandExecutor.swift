@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
@@ -13,16 +14,25 @@ struct FormattingCommandExecutor {
     func perform(_ trigger: MarkdownTrigger, from original: EditingContext) async -> String {
         guard matches(original, trigger: trigger) else { return "Editor changed; \(trigger.command.label) skipped" }
 
-        // Every MVP trigger is ASCII; one Backspace removes one UTF-16 unit.
-        let triggerLength = trigger.literal.utf16.count
-        for _ in 0..<triggerLength {
-            guard sendKey(0x33, to: original.pid) else { return "Could not send Backspace" }
-        }
-
+        let matchedLength = original.currentLine.utf16.count
+        let triggerRange = NSRange(
+            location: original.selectedRange.location - matchedLength,
+            length: matchedLength
+        )
         let expected = (original.value as NSString).replacingCharacters(
-            in: NSRange(location: original.selectedRange.location - triggerLength, length: triggerLength),
+            in: triggerRange,
             with: ""
         )
+
+        if AXHelpers.setSelectedRange(triggerRange, in: original.element),
+           AXHelpers.selectedRange(of: original.element) == triggerRange {
+            guard sendKey(0x33, to: original.pid) else { return "Could not send Backspace" }
+        } else {
+            for _ in 0..<matchedLength {
+                guard sendKey(0x33, to: original.pid) else { return "Could not send Backspace" }
+            }
+        }
+
         var deleted = false
         for _ in 0..<20 {
             try? await Task.sleep(for: .milliseconds(15))
@@ -30,7 +40,7 @@ struct FormattingCommandExecutor {
                 return "Editor lost focus after removing trigger"
             }
             if current.value == expected,
-               current.selectedRange == NSRange(location: original.selectedRange.location - triggerLength, length: 0) {
+               current.selectedRange == NSRange(location: triggerRange.location, length: 0) {
                 deleted = true
                 break
             }
@@ -44,13 +54,15 @@ struct FormattingCommandExecutor {
     }
 
     private func matches(_ original: EditingContext, trigger: MarkdownTrigger) -> Bool {
-        guard original.selectedRange.location >= trigger.literal.utf16.count,
+        let matchedLength = original.currentLine.utf16.count
+        guard matchedLength > 0,
+              original.selectedRange.location >= matchedLength,
               case .editing(let current) = monitor.snapshot() else { return false }
         return current.pid == original.pid &&
             CFEqual(current.element, original.element) &&
             current.value == original.value &&
             current.selectedRange == original.selectedRange &&
-            current.currentLine == trigger.literal
+            trigger.matches(line: current.currentLine)
     }
 
     private func sendKey(_ keyCode: CGKeyCode, flags: CGEventFlags = [], to pid: pid_t) -> Bool {

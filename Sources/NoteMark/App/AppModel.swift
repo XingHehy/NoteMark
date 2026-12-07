@@ -18,6 +18,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var language = AppLanguage(
         rawValue: UserDefaults.standard.string(forKey: "appLanguage") ?? "system"
     ) ?? .system
+    @Published private(set) var theme = AppTheme(
+        rawValue: UserDefaults.standard.string(forKey: "appTheme") ?? "auto"
+    ) ?? .auto
     @Published private(set) var silentLaunch = UserDefaults.standard.bool(forKey: "silentLaunch")
     @Published private(set) var launchAtLogin = false
     @Published private(set) var loginItemNeedsApproval = false
@@ -33,7 +36,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var disabledInlineStyles = Set(
         (UserDefaults.standard.stringArray(forKey: "disabledInlineStyles") ?? [])
             .compactMap(InlineStyle.init(rawValue:))
-    ).union([.highlight])
+    )
     @Published private(set) var lastAction = "Waiting for a Markdown trigger"
     @Published var settingsTab: AppSettingsTab = .general
     @Published var showUpdateSheet = false
@@ -64,6 +67,7 @@ final class AppModel: ObservableObject {
     }
 
     func handleLaunch() {
+        applyTheme()
         overlay = NotesOverlayCoordinator(model: self)
         installQuickOpenShortcut()
         installWorkspaceObservers()
@@ -187,6 +191,16 @@ final class AppModel: ObservableObject {
         settingsWindow?.title = L10n.tr("window.settings", language: language)
     }
 
+    func setTheme(_ newTheme: AppTheme) {
+        theme = newTheme
+        UserDefaults.standard.set(newTheme.rawValue, forKey: "appTheme")
+        applyTheme()
+    }
+
+    func applyTheme() {
+        NSApplication.shared.appearance = theme.nsAppearance
+    }
+
     func setSilentLaunch(_ enabled: Bool) {
         silentLaunch = enabled
         UserDefaults.standard.set(enabled, forKey: "silentLaunch")
@@ -260,11 +274,10 @@ final class AppModel: ObservableObject {
     }
 
     func isEnabled(_ style: InlineStyle) -> Bool {
-        style != .highlight && !disabledInlineStyles.contains(style)
+        !disabledInlineStyles.contains(style)
     }
 
     func setEnabled(_ style: InlineStyle, enabled: Bool) {
-        guard style != .highlight else { return }
         if enabled {
             disabledInlineStyles.remove(style)
         } else {
@@ -297,7 +310,7 @@ final class AppModel: ObservableObject {
 
         // Menu commands own the Notes selection briefly. Don't compete with
         // their bounded worker by polling the same AX tree on the UI thread.
-        guard overlay?.isApplyingSelectionFormat != true else { return }
+        guard !processing, overlay?.isApplyingSelectionFormat != true else { return }
         switch monitor.snapshot() {
         case .inactive:
             overlay?.hideFloatingPanels()

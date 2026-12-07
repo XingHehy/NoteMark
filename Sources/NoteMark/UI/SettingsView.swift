@@ -31,8 +31,13 @@ struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var updates = UpdateService.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
-    private let tabAccent = Color(red: 0.66, green: 0.43, blue: 0.08)
+    private var tabAccent: Color {
+        colorScheme == .dark
+            ? Color(red: 0.90, green: 0.68, blue: 0.28)
+            : Color(red: 0.66, green: 0.43, blue: 0.08)
+    }
 
     private var paragraphTriggers: [MarkdownTrigger] {
         MarkdownTrigger.all.filter { $0.command != .divider }
@@ -164,6 +169,23 @@ struct SettingsView: View {
             }
             if let error = model.loginItemError {
                 notice(error, color: .red)
+            }
+
+            sectionHeading(tr("general.theme"), icon: "circle.lefthalf.filled")
+            card {
+                settingRow(tr("general.theme")) {
+                    Picker(tr("general.theme"), selection: Binding(
+                        get: { model.theme },
+                        set: { model.setTheme($0) }
+                    )) {
+                        Text(tr("theme.light")).tag(AppTheme.light)
+                        Text(tr("theme.dark")).tag(AppTheme.dark)
+                        Text(tr("theme.auto")).tag(AppTheme.auto)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 240)
+                }
             }
 
             sectionHeading(tr("general.language"), icon: "globe")
@@ -301,28 +323,26 @@ struct SettingsView: View {
             card {
                 ForEach(InlineStyle.allCases.indices, id: \.self) { index in
                     let style = InlineStyle.allCases[index]
-                    if style != .highlight {
-                        if index > 0 { rowDivider }
-                        HStack(spacing: 14) {
-                            Text(style.example)
-                                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                .foregroundStyle(.primary)
-                                .frame(width: 130, height: 30)
-                                .background(Color.primary.opacity(0.06),
-                                            in: RoundedRectangle(cornerRadius: 6))
-                            Text(tr("inline.\(style.rawValue)"))
-                                .font(.system(size: 13))
-                            Spacer()
-                            Toggle(tr("inline.\(style.rawValue)"), isOn: Binding(
-                                get: { model.isEnabled(style) },
-                                set: { model.setEnabled(style, enabled: $0) }
-                            ))
-                            .labelsHidden()
-                            .disabled(!model.markdownEnabled)
-                        }
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 9)
+                    if index > 0 { rowDivider }
+                    HStack(spacing: 14) {
+                        Text(style.example)
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .frame(width: 130, height: 30)
+                            .background(Color.primary.opacity(0.06),
+                                        in: RoundedRectangle(cornerRadius: 6))
+                        Text(tr("inline.\(style.rawValue)"))
+                            .font(.system(size: 13))
+                        Spacer()
+                        Toggle(tr("inline.\(style.rawValue)"), isOn: Binding(
+                            get: { model.isEnabled(style) },
+                            set: { model.setEnabled(style, enabled: $0) }
+                        ))
+                        .labelsHidden()
+                        .disabled(!model.markdownEnabled)
                     }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
                 }
             }
         }
