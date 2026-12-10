@@ -2,6 +2,10 @@
 
 记录 NoteMark 已实现的功能和需要继续验证的行为。版本号以应用包中的 `CFBundleShortVersionString` 和 `CFBundleVersion` 为准。
 
+## 0.1.5（构建 80）— 2026-12-11
+
+- 从 0.1.5 起，macOS 安装包采用 Universal 架构，同时支持 Apple Silicon 与 Intel 芯片，最低系统版本为 macOS 14。
+
 ## 0.1.4（构建 78）— 2026-12-07
 
 包含构建 61 至 78 的改动。

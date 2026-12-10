@@ -84,13 +84,30 @@ if [[ -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]]; then
     export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 fi
 
-swift build --disable-sandbox --cache-path "${cache}" -c release --product NoteMark
+build_options=(--disable-sandbox --cache-path "${cache}" -c release)
+executables=()
+for arch in arm64 x86_64; do
+    arch_options=(--triple "${arch}-apple-macosx" --scratch-path "${root}/.build/package-${arch}")
+    if [[ "${arch}" == x86_64 ]]; then
+        # The app requires macOS 14, so dependencies do not need Swift runtime
+        # back-deployment libraries that newer toolchains omit for Intel.
+        arch_options+=(-Xswiftc -runtime-compatibility-version -Xswiftc none)
+    fi
+    swift build "${build_options[@]}" "${arch_options[@]}" --product NoteMark
+    bin_dir="$(swift build "${build_options[@]}" "${arch_options[@]}" --show-bin-path)"
+    executables+=("${bin_dir}/NoteMark")
+done
 zsh scripts/build-icon.sh
 
 app="${root}/.build/NoteMark.app"
 rm -rf "${app}"
 mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources"
-cp .build/release/NoteMark "${app}/Contents/MacOS/NoteMark"
+lipo -create "${executables[@]}" -output "${app}/Contents/MacOS/NoteMark"
+architectures="$(lipo -archs "${app}/Contents/MacOS/NoteMark")"
+if [[ "${architectures}" != "x86_64 arm64" && "${architectures}" != "arm64 x86_64" ]]; then
+    print -u2 "Expected arm64 and x86_64, found: ${architectures}"
+    exit 1
+fi
 cp "${plist}" "${app}/Contents/Info.plist"
 
 
