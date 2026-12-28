@@ -2,6 +2,7 @@
 
 | 版本 | 日期 | 构建 | 主要更新 |
 | --- | --- | --- | --- |
+| [v0.1.6](docs/release-notes/v0.1.6.md) | 2026-12-28 | 83 | 优化检查更新提示并精简关于页。 |
 | [v0.1.5](docs/release-notes/v0.1.5.md) | 2026-12-11 | 80 | Universal 安装包同时支持 Apple Silicon 和 Intel Mac。 |
 | [v0.1.4](docs/release-notes/v0.1.4.md) | 2026-12-07 | 78 | 新增备忘录分栏预览、主题设置和高亮快捷输入。 |
 | [v0.1.3](docs/release-notes/v0.1.3.md) | 2026-12-04 | 43 | 表格内可使用格式工具，支持在应用内安装更新。 |
