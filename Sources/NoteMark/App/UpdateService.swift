@@ -7,6 +7,11 @@ import Foundation
 final class UpdateService: ObservableObject {
     static let shared = UpdateService()
 
+    enum CheckError: Equatable {
+        case network
+        case failed
+    }
+
     enum InstallState: Equatable {
         case idle
         case downloading(progress: Double?)
@@ -79,8 +84,10 @@ final class UpdateService: ObservableObject {
     @Published private(set) var latestRelease: Release?
     @Published private(set) var isChecking = false
     @Published private(set) var hasChecked = false
-    @Published private(set) var lastCheckFailed = false
+    @Published private(set) var lastCheckError: CheckError?
     @Published private(set) var installState: InstallState = .idle
+
+    var lastCheckFailed: Bool { lastCheckError != nil }
 
     private var installTask: Task<Void, Never>?
     private var activeDownloadTask: URLSessionDownloadTask?
@@ -113,47 +120,81 @@ final class UpdateService: ObservableObject {
                                  timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("NoteMark/\(currentVersion)", forHTTPHeaderField: "User-Agent")
-        if let release = try? await fetchRelease(request) {
+
+        let apiResult = await fetchRelease(request)
+        if case let .success(release) = apiResult {
             latestRelease = release
-            lastCheckFailed = false
-        } else if let release = try? await fetchReleaseFromGitHub() {
+            lastCheckError = nil
+            return
+        }
+
+        let fallbackResult = await fetchReleaseFromGitHub()
+        switch fallbackResult {
+        case let .success(release):
             latestRelease = release
-            lastCheckFailed = false
-        } else {
-            lastCheckFailed = true
+            lastCheckError = nil
+        case let .failure(fallbackError):
+            if case let .failure(apiError) = apiResult {
+                lastCheckError = (apiError == .network && fallbackError == .network) ? .network : .failed
+            } else {
+                lastCheckError = fallbackError
+            }
         }
     }
 
-    private func fetchRelease(_ request: URLRequest) async throws -> Release? {
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        let release = try JSONDecoder().decode(Release.self, from: data)
-        guard Self.releaseTag(from: release.htmlURL) == release.tagName else { return nil }
-        return release
+    private enum FetchResult {
+        case success(Release)
+        case failure(CheckError)
     }
 
-    private func fetchReleaseFromGitHub() async throws -> Release? {
+    private func fetchRelease(_ request: URLRequest) async -> FetchResult {
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return .failure(.network) }
+            guard http.statusCode == 200 else { return .failure(.failed) }
+            let release = try JSONDecoder().decode(Release.self, from: data)
+            guard Self.releaseTag(from: release.htmlURL) == release.tagName else {
+                return .failure(.failed)
+            }
+            return .success(release)
+        } catch is URLError {
+            return .failure(.network)
+        } catch {
+            return .failure(.failed)
+        }
+    }
+
+    private func fetchReleaseFromGitHub() async -> FetchResult {
         let url = URL(string: "https://github.com/XingHehy/NoteMark/releases/latest")!
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.httpMethod = "HEAD"
-        let (_, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let releaseURL = response.url,
-              let tag = Self.releaseTag(from: releaseURL) else { return nil }
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return .failure(.network) }
+            guard http.statusCode == 200,
+                  let releaseURL = response.url,
+                  let tag = Self.releaseTag(from: releaseURL) else {
+                return .failure(.failed)
+            }
 
-        let downloadBase = URL(string: "https://github.com/XingHehy/NoteMark/releases/download/")!
-            .appendingPathComponent(tag, isDirectory: true)
-        let archiveName = "NoteMark-\(tag)-macOS.zip"
-        let assets = [archiveName, archiveName + ".sha256"].map {
-            Release.Asset(name: $0, browserDownloadURL: downloadBase.appendingPathComponent($0))
+            let downloadBase = URL(string: "https://github.com/XingHehy/NoteMark/releases/download/")!
+                .appendingPathComponent(tag, isDirectory: true)
+            let archiveName = "NoteMark-\(tag)-macOS.zip"
+            let assets = [archiveName, archiveName + ".sha256"].map {
+                Release.Asset(name: $0, browserDownloadURL: downloadBase.appendingPathComponent($0))
+            }
+            async let archiveAvailable = assetIsAvailable(assets[0])
+            async let checksumAvailable = assetIsAvailable(assets[1])
+            async let releaseNotes = fetchTaggedReleaseNotes(tag: tag)
+            let availability = await (archiveAvailable, checksumAvailable)
+            return .success(await Release(tagName: tag, body: releaseNotes, htmlURL: releaseURL,
+                           assets: availability.0 && availability.1 ? assets : [],
+                           draft: false, prerelease: false))
+        } catch is URLError {
+            return .failure(.network)
+        } catch {
+            return .failure(.failed)
         }
-        async let archiveAvailable = assetIsAvailable(assets[0])
-        async let checksumAvailable = assetIsAvailable(assets[1])
-        async let releaseNotes = fetchTaggedReleaseNotes(tag: tag)
-        let availability = await (archiveAvailable, checksumAvailable)
-        return await Release(tagName: tag, body: releaseNotes, htmlURL: releaseURL,
-                       assets: availability.0 && availability.1 ? assets : [],
-                       draft: false, prerelease: false)
     }
 
     private func fetchTaggedReleaseNotes(tag: String) async -> String? {

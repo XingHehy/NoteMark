@@ -502,8 +502,7 @@ struct SettingsView: View {
                     }
                 }
                 if updates.hasChecked && !updates.isChecking {
-                    Text(tr(updates.lastCheckFailed ? "update.checkFailed" :
-                            updates.availableRelease == nil ? "update.upToDate" : "update.ready"))
+                    Text(updateCheckStatusText)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -528,6 +527,17 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
         .padding(32)
+    }
+
+    private var updateCheckStatusText: String {
+        switch updates.lastCheckError {
+        case .network:
+            return tr("update.checkFailed.network")
+        case .failed:
+            return tr("update.checkFailed")
+        case nil:
+            return tr(updates.availableRelease == nil ? "update.upToDate" : "update.ready")
+        }
     }
 
     private var githubMark: some View {

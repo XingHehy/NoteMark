@@ -86,7 +86,8 @@
 "update.available" = "Version %@ available";
 "update.upToDate" = "You're up to date";
 "update.ready" = "A new version is ready to download";
-"update.checkFailed" = "Could not check for updates. Check your connection and try again.";
+"update.checkFailed" = "Could not check for updates. Try again later.";
+"update.checkFailed.network" = "No network connection. Check your connection and try again.";
 "update.title" = "NoteMark Update";
 "update.versionPair" = "Current %@ · Latest %@";
 "update.releaseNotes" = "What's new";

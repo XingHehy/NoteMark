@@ -86,7 +86,8 @@
 "update.available" = "发现新版本 %@";
 "update.upToDate" = "已经是最新版本";
 "update.ready" = "可以下载新版本";
-"update.checkFailed" = "检查失败，请确认网络连接后重试";
+"update.checkFailed" = "检查更新失败，请稍后重试";
+"update.checkFailed.network" = "无法连接网络，请检查网络后重试";
 "update.title" = "NoteMark 更新";
 "update.versionPair" = "当前版本 %@ · 最新版本 %@";
 "update.releaseNotes" = "更新内容";
