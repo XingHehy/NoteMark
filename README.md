@@ -74,3 +74,7 @@ zsh scripts/test-trigger.sh
 ## 许可证
 
 NoteMark 采用 [GNU 通用公共许可证第 3 版（GPL-3.0）](LICENSE)。
+
+## 友情链接
+
+- [LINUX DO 社区](https://linux.do)
