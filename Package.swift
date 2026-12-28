@@ -9,6 +9,10 @@ let package = Package(
         .executableTarget(
             name: "NoteMark",
             path: "Sources/NoteMark"
+        ),
+        .testTarget(
+            name: "NoteMarkTests",
+            dependencies: ["NoteMark"]
         )
     ]
 )

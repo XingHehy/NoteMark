@@ -509,18 +509,16 @@ struct SettingsView: View {
                 }
             }
             .padding(.top, 8)
-            HStack(spacing: 10) {
-                Link(destination: URL(string: "https://github.com/XingHehy/NoteMark")!) {
-                    HStack(spacing: 8) {
-                        githubMark
-                        Text("XingHehy/NoteMark")
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(Color(nsColor: .controlBackgroundColor),
-                                in: RoundedRectangle(cornerRadius: 10))
-                    .contentShape(Rectangle())
+            Link(destination: URL(string: "https://github.com/XingHehy/NoteMark")!) {
+                HStack(spacing: 8) {
+                    githubMark
+                    Text("XingHehy/NoteMark")
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(Color(nsColor: .controlBackgroundColor),
+                            in: RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
             }
             .font(.system(size: 12, weight: .medium))
             .buttonStyle(.plain)

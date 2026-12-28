@@ -157,13 +157,16 @@ final class UpdateService: ObservableObject {
     }
 
     private func fetchTaggedReleaseNotes(tag: String) async -> String? {
-        let url = URL(string: "https://raw.githubusercontent.com/XingHehy/NoteMark/")!
+        let base = URL(string: "https://raw.githubusercontent.com/XingHehy/NoteMark/")!
             .appendingPathComponent(tag, isDirectory: true)
-            .appendingPathComponent("CHANGELOG.md")
-        let request = URLRequest(url: url, timeoutInterval: 10)
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let changelog = String(data: data, encoding: .utf8) else { return nil }
+        if let notes = await fetchMarkdown(base.appendingPathComponent("docs/release-notes/\(tag).md")) {
+            return notes
+        }
+
+        // Older tags only contain a combined changelog.
+        guard let changelog = await fetchMarkdown(base.appendingPathComponent("CHANGELOG.md")) else {
+            return nil
+        }
         let lines = changelog.components(separatedBy: .newlines)
         let heading = "## \(tag)"
         guard let start = lines.firstIndex(where: { $0 == heading || $0.hasPrefix(heading + " ") }) else {
@@ -171,6 +174,15 @@ final class UpdateService: ObservableObject {
         }
         return lines.dropFirst(start + 1).prefix { !$0.hasPrefix("## ") }
             .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func fetchMarkdown(_ url: URL) async -> String? {
+        let request = URLRequest(url: url, timeoutInterval: 10)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return nil }
+        return text
     }
 
     private func assetIsAvailable(_ asset: Release.Asset) async -> Bool {

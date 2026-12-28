@@ -1,5 +1,6 @@
 import AppKit
 
+@MainActor
 enum MenuBarIcon {
     static let image: NSImage = {
         guard let url = Bundle.main.url(forResource: "NoteMark-menu", withExtension: "png"),

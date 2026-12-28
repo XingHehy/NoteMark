@@ -1,0 +1,86 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (vX.Y.Z)
+        type: string
+        required: true
+      publish:
+        description: 勾选后构建完成直接正式发布，否则保持 Draft 草稿
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+
+jobs:
+  release:
+    runs-on: macos-15
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Validate tag
+        shell: bash
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "NOTEMARK_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Check source and Draft Release notes
+        shell: bash
+        run: |
+          commit=$(git rev-parse HEAD)
+          echo "RELEASE_COMMIT=$commit" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$commit" = "$GITHUB_SHA"
+          fi
+          # Reject legacy tags whose release script automatically published assets.
+          test -s "docs/release-notes/$TAG.md"
+          python3 scripts/replace-release.py --notes "$TAG"
+          base=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)
+          echo "NOTEMARK_BUILD_NUMBER=$((base + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          echo "NOTEMARK_KEYCHAIN_PATH=$RUNNER_TEMP/notemark.keychain-db" >> "$GITHUB_ENV"
+      - name: Import signing identity
+        shell: bash
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+        run: |
+          umask 077
+          : "${CERTIFICATE:?}" "${PASSWORD:?}" "${KEYCHAIN_PASSWORD:?}"
+          printf '%s' "$CERTIFICATE" | tr -d '\r\n' | base64 -D > "$RUNNER_TEMP/notemark.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$NOTEMARK_KEYCHAIN_PATH"
+          security set-keychain-settings -lut 3600 "$NOTEMARK_KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$NOTEMARK_KEYCHAIN_PATH"
+          security import "$RUNNER_TEMP/notemark.p12" -k "$NOTEMARK_KEYCHAIN_PATH" \
+            -P "$PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "$KEYCHAIN_PASSWORD" "$NOTEMARK_KEYCHAIN_PATH" >/dev/null
+          security list-keychains -d user -s "$NOTEMARK_KEYCHAIN_PATH"
+      - name: Build and verify Universal ZIP
+        env:
+          NOTEMARK_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY || 'NoteMark Local Development' }}
+        run: zsh scripts/package.sh --ci
+      - name: Remove temporary signing files
+        if: always()
+        shell: bash
+        run: |
+          keychain="$RUNNER_TEMP/notemark.keychain-db"
+          rm -f "$RUNNER_TEMP/notemark.p12"
+          if [[ -f "$keychain" ]]; then
+            security delete-keychain "$keychain" || rm -f "$keychain"
+          fi
+      - name: Upload signed ZIP, SHA-256 and notes to Draft Release (publish only if requested)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NOTEMARK_PUBLISH_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && 'true' || 'false' }}
+        run: python3 scripts/replace-release.py --publish "$TAG"

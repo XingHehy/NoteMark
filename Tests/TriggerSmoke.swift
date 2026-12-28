@@ -134,7 +134,7 @@ enum TriggerSmoke {
             makeContext("**bold**", caret: 6, length: 2), enabledStyles: inlineStyles
         ) == nil)
 
-        print("Passed: nine paragraph triggers, three configurable dividers, four font styles, UTF-16 and suppression")
+        print("Passed: nine paragraph triggers, two configurable dividers, four font styles, UTF-16 and suppression")
     }
 
     private static func makeContext(_ value: String, caret: Int, length: Int = 0) -> EditingContext {

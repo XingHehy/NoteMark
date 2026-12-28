@@ -1,35 +1,24 @@
 #!/usr/bin/env python3
-"""Replace assets and notes on an existing GitHub Release using the Git credential helper."""
+"""Prepare a Draft Release with the signed package for an existing NoteMark tag from GitHub Actions."""
 
 import hashlib
 import json
-import subprocess
+import os
+import re
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
 
-def github_token() -> str:
-    result = subprocess.run(
-        ["git", "credential", "fill"],
-        input="protocol=https\nhost=github.com\n\n",
-        text=True,
-        capture_output=True,
-        check=True,
-    )
-    fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-    token = fields.get("password")
-    if not token:
-        raise RuntimeError("No GitHub token was found in the Git credential helper")
-    return token
+REPO_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*[A-Za-z0-9]/[A-Za-z0-9_.-]+$")
 
 
 def request(url: str, token: str, method: str = "GET", body: Optional[bytes] = None,
-            content_type: Optional[str] = None) -> Optional[dict]:
+            content_type: Optional[str] = None) -> Optional[Union[dict, list]]:
     headers = {
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {token}",
@@ -48,27 +37,20 @@ def request(url: str, token: str, method: str = "GET", body: Optional[bytes] = N
         raise RuntimeError(f"GitHub API {method} failed: HTTP {error.code}: {detail}") from error
 
 
-def verify_assets(tag: str, zip_name: str, checksum_name: str, notes_name: str) -> tuple[Path, Path, Path]:
-    archive = Path(zip_name)
-    checksum = Path(checksum_name)
-    notes = Path(notes_name)
-    if archive.name != f"NoteMark-{tag}-macOS.zip" or checksum.name != archive.name + ".sha256":
-        raise RuntimeError("Release asset names do not match the tag")
-    expected = checksum.read_text().split()[0]
-    actual = hashlib.sha256(archive.read_bytes()).hexdigest()
-    if actual != expected:
-        raise RuntimeError("Archive SHA-256 does not match its checksum file")
-    return archive, checksum, notes
-
-
-def release_exists(repo: str, tag: str, token: str) -> Optional[dict]:
-    url = f"https://api.github.com/repos/{repo}/releases/tags/{urllib.parse.quote(tag)}"
-    try:
-        return request(url, token)
-    except RuntimeError as error:
-        if "HTTP 404:" in str(error):
+def find_release(repo: str, tag: str, token: str) -> Optional[dict]:
+    # The release-by-tag endpoint omits drafts.
+    url = f"https://api.github.com/repos/{repo}/releases?per_page=100"
+    page = 1
+    while True:
+        releases = request(url if page == 1 else f"{url}&page={page}", token)
+        if not isinstance(releases, list):
+            raise RuntimeError("Expected a GitHub release list")
+        for release in releases:
+            if release["tag_name"] == tag:
+                return release
+        if len(releases) < 100:
             return None
-        raise
+        page += 1
 
 
 def upload_asset(repo: str, release_id: int, path: Path, name: str, token: str) -> dict:
@@ -82,93 +64,45 @@ def upload_asset(repo: str, release_id: int, path: Path, name: str, token: str) 
     return uploaded
 
 
-def extract_release_notes(notes_path: Path, tag: str) -> str:
-    version = tag.lstrip("vV")
-    prefixes = (f"## v{version}", f"## V{version}", f"## {version}")
-    separators = (" ", "·", "(", "（", "—", "-")
-    lines = notes_path.read_text().splitlines()
-    collecting = False
-    section: list[str] = []
-    for line in lines:
-        if collecting:
-            if line.startswith("## "):
-                break
-            section.append(line)
-            continue
-        for prefix in prefixes:
-            if line.startswith(prefix):
-                rest = line[len(prefix):]
-                if not rest or rest[0] in separators:
-                    collecting = True
-                    break
-    body = "\n".join(section).strip()
+def read_release_notes(tag: str) -> str:
+    path = Path("docs/release-notes") / f"{tag}.md"
+    if not path.is_file():
+        raise RuntimeError(f"Missing release notes: {path}")
+    body = path.read_text(encoding="utf-8").strip()
     if not body:
-        raise RuntimeError(f"No changelog section found for {tag} in {notes_path}")
+        raise RuntimeError(f"Empty release notes: {path}")
     return body
 
 
-def create_release(repo: str, tag: str, zip_name: str, checksum_name: str, notes_name: str) -> None:
-    archive, checksum, notes = verify_assets(tag, zip_name, checksum_name, notes_name)
-    body = extract_release_notes(notes, tag)
-    token = github_token()
-    if release_exists(repo, tag, token) is not None:
-        raise RuntimeError(f"Release {tag} already exists; refusing to overwrite it")
+def publish(tag: str, body: str) -> None:
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not REPO_PATTERN.fullmatch(repo):
+        raise RuntimeError(f"Invalid release repository: {repo}")
+    token = os.environ["GITHUB_TOKEN"]
+    archive = Path(".build/releases") / tag / f"NoteMark-{tag}-macOS.zip"
+    checksum = archive.with_suffix(".zip.sha256")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if checksum.read_text().split() != [digest, archive.name]:
+        raise RuntimeError("Archive SHA-256 or filename mismatch")
+
     base = f"https://api.github.com/repos/{repo}"
-    created = request(
-        f"{base}/releases",
-        token,
-        "POST",
-        json.dumps({
-            "tag_name": tag,
-            "target_commitish": "main",
-            "name": f"NoteMark {tag}",
-            "body": body,
-            "draft": False,
-            "prerelease": False,
-        }).encode(),
-        "application/json",
-    )
-    if not created or created.get("tag_name") != tag:
-        raise RuntimeError(f"Could not verify created release {tag}")
-    release_id = created["id"]
-    for path in (archive, checksum):
-        upload_asset(repo, release_id, path, path.name, token)
-        print(f"Uploaded {path.name}")
-    print(created["html_url"])
-
-
-def update_release_notes(repo: str, tag: str, notes_name: str) -> None:
-    body = extract_release_notes(Path(notes_name), tag)
-    token = github_token()
-    base = f"https://api.github.com/repos/{repo}"
-    release = request(f"{base}/releases/tags/{urllib.parse.quote(tag)}", token)
-    if not release or release.get("tag_name") != tag or release.get("immutable"):
-        raise RuntimeError("Expected a mutable release with the requested tag")
-    updated = request(
-        f"{base}/releases/{release['id']}",
-        token,
-        "PATCH",
-        json.dumps({"body": body, "name": f"NoteMark {tag}"}).encode(),
-        "application/json",
-    )
-    if not updated or updated.get("tag_name") != tag:
-        raise RuntimeError("Release notes update could not be verified")
-    print(updated["html_url"])
-
-
-def replace_release(repo: str, tag: str, zip_name: str, checksum_name: str, notes_name: str) -> None:
-    archive, checksum, notes = verify_assets(tag, zip_name, checksum_name, notes_name)
-    body = extract_release_notes(notes, tag)
-    token = github_token()
-    base = f"https://api.github.com/repos/{repo}"
-    release = request(f"{base}/releases/tags/{urllib.parse.quote(tag)}", token)
-    if not release or release.get("tag_name") != tag or release.get("immutable"):
-        raise RuntimeError("Expected a mutable release with the requested tag")
+    release = find_release(repo, tag, token)
+    if release is not None and release.get("draft") is not True:
+        raise RuntimeError(f"{tag} is already published. Use a new tag.")
+    if release is None:
+        print(f"Creating Draft Release for {tag}")
+        release = request(
+            f"{base}/releases", token, "POST",
+            json.dumps({"tag_name": tag, "draft": True}).encode(),
+            "application/json",
+        )
+    else:
+        print(f"Updating Draft Release for {tag}")
+    if (not release or release.get("tag_name") != tag or release.get("immutable")
+            or release.get("draft") is not True):
+        raise RuntimeError("Expected a mutable Draft Release with the requested tag")
     release_id = release["id"]
     old_assets = {asset["name"]: asset for asset in release["assets"]}
-    for path in (archive, checksum):
-        if path.name not in old_assets:
-            raise RuntimeError(f"Existing release is missing {path.name}; refusing partial replacement")
 
     staged = []
     for path in (archive, checksum):
@@ -178,8 +112,9 @@ def replace_release(repo: str, tag: str, zip_name: str, checksum_name: str, note
         print(f"Uploaded replacement for {path.name}")
 
     for name, new_id in staged:
-        old_id = old_assets[name]["id"]
-        request(f"{base}/releases/assets/{old_id}", token, "DELETE")
+        if name in old_assets:
+            old_id = old_assets[name]["id"]
+            request(f"{base}/releases/assets/{old_id}", token, "DELETE")
         renamed = request(
             f"{base}/releases/assets/{new_id}", token, "PATCH",
             json.dumps({"name": name}).encode(), "application/json",
@@ -188,37 +123,40 @@ def replace_release(repo: str, tag: str, zip_name: str, checksum_name: str, note
             raise RuntimeError(f"Could not finalize {name}; staged asset ID is {new_id}")
         print(f"Replaced {name}")
 
+    # Keep uploads private until both assets have their final names.
+    draft = os.environ.get("NOTEMARK_PUBLISH_RELEASE") != "true"
     updated = request(
         f"{base}/releases/{release_id}", token, "PATCH",
-        json.dumps({"body": body, "name": f"NoteMark {tag}"}).encode(),
+        json.dumps({
+            "tag_name": tag,
+            "body": body,
+            "name": f"NoteMark {tag}",
+            "draft": draft,
+            "prerelease": False,
+        }).encode(),
         "application/json",
     )
-    if not updated or updated.get("tag_name") != tag:
-        raise RuntimeError("Release notes update could not be verified")
-    print(updated["html_url"])
+    if not updated or updated.get("tag_name") != tag or updated.get("draft") is not draft:
+        raise RuntimeError(
+            f"Could not verify final release state "
+            f"(tag_name={updated.get('tag_name') if updated else None!r}, "
+            f"draft={updated.get('draft') if updated else None!r})"
+        )
+    status = "Draft Release ready for manual review" if draft else "Published Release"
+    print(f"{status}: {updated['html_url']}")
 
 
 def main() -> None:
-    args = sys.argv[1:]
-    if len(args) == 3 and args[0] == "--check-missing":
-        repo, tag = args[1], args[2]
-        token = github_token()
-        if release_exists(repo, tag, token) is not None:
-            raise RuntimeError(f"Release {tag} already exists; refusing to overwrite it")
-        return
-    if len(args) == 4 and args[0] == "--update-notes":
-        update_release_notes(*args[1:])
-        return
-    if len(args) == 6 and args[0] in ("--create", "--replace"):
-        fn = create_release if args[0] == "--create" else replace_release
-        fn(*args[1:])
-        return
-    if len(args) == 5 and not args[0].startswith("--"):
-        replace_release(*args)
-        return
-    raise RuntimeError(
-        "Usage: replace-release.py [--create|--replace] OWNER/REPO TAG ZIP SHA256 NOTES | --update-notes OWNER/REPO TAG NOTES | --check-missing OWNER/REPO TAG"
-    )
+    if len(sys.argv) != 3 or sys.argv[1] not in ("--notes", "--publish"):
+        raise RuntimeError("Usage: replace-release.py --notes|--publish vX.Y.Z")
+    tag = sys.argv[2]
+    if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", tag):
+        raise RuntimeError("Invalid release tag")
+    body = read_release_notes(tag)
+    if sys.argv[1] == "--notes":
+        print(body)
+    else:
+        publish(tag, body)
 
 
 if __name__ == "__main__":

@@ -1,102 +1,68 @@
-# NoteMark 发布流程
+# NoteMark 构建与发布
 
-从确认需求到正式发版的标准先后顺序。
+源码、[更新日志](../CHANGELOG.md)、网站和 [Release](https://github.com/XingHehy/NoteMark/releases) 共用 `XingHehy/NoteMark`。
 
----
+## 本地检查
 
-## 1. 确认需求
-
-- 明确本次要解决的问题或新增功能、影响范围及目标版本号（如 `0.1.3`）。
-
-## 2. 修改代码与冒烟测试
-
-- 完成功能开发或问题修复。
-- 运行相关冒烟测试脚本，确认核心逻辑编译和断言全部通过：
-  ```sh
-  zsh scripts/test-trigger.sh
-  zsh scripts/test-notes-commands.sh
-  zsh scripts/test-outline.sh
-  zsh scripts/test-selection-anchor.sh
-  zsh scripts/test-selection-text-style.sh
-  zsh scripts/test-notes-document-export.sh
-  ```
-
-## 3. 构建本地测试包并实测
-
-- 运行默认测试打包命令：
-  ```sh
-  zsh scripts/package.sh
-  ```
-  - 自动将 `Resources/Info.plist` 中的构建号 `CFBundleVersion` 加 `1`。
-  - 自动在打包产物的 `Info.plist` 中加上 `-test` 后缀（如 `0.1.3-test`），与正式版区分。
-  - 自动使用 `NoteMark Local Development` 签名并校验，输出到 `.build/NoteMark.app` 与 `.build/test-packages/`。
-- 将 `.build/NoteMark.app` 放在固定路径（如 `/Applications/NoteMark.app`）启动，在 Apple 备忘录中实测相关场景。
-  - **注意**：测试期间不要移动或重命名正在运行的 `.app` 目录，避免辅助功能权限校验失效。
-  - 如发现问题，回到第 2 步修改后重新打测试包验证。
-
-## 4. 更新版本号与发版文档
-
-确认测试全部通过后，准备发布内容：
-
-1. 检查并更新 `Resources/Info.plist` 中的版本号 `CFBundleShortVersionString`（如 `0.1.3`）。
-2. 更新私有源码仓的 `CHANGELOG.md`。
-3. 同步更新公开仓 `NoteMark-APP/` 下的：
-   - `CHANGELOG.md`
-   - `README.md` / `README-en.md`（若有新功能或版本说明变化）
-   - `preview/` 截图（如有界面变更）
-
-## 5. 提交并推送公开仓 `NoteMark-APP`
-
-`package.sh --publish` 会检查公开仓工作区干净、已提交并已推送至 `origin/main`，因此公开仓需在发布前推送：
+在 macOS 上使用 Swift 6 工具链，在仓库根目录运行以下命令。推送到 `main`、`master` 或提交 PR 时，[CI](../.github/workflows/ci.yml) 也会执行这三项检查。外部 Fork PR 无需签名或仓库 Secrets。
 
 ```sh
-git -C NoteMark-APP status
-git -C NoteMark-APP add -A
-git -C NoteMark-APP commit -m "docs: update for vX.Y.Z"
-git -C NoteMark-APP push origin main
+swift build
+swift test
+zsh scripts/test-trigger.sh
 ```
 
-## 6. 打包并发布正式 Release
+如果遇到 `SwiftUIMacros` 加载错误，请检查 Swift 与 SDK 是否匹配。安装了 macOS 26.5 SDK 时，可尝试 `export SDKROOT="$(xcrun --sdk macosx26.5 --show-sdk-path)"` 后重试。
 
-1. 执行正式发布命令（自动复用本机 Git 的 GitHub 凭据，无需安装 `gh`）：
-   ```sh
-   zsh scripts/package.sh --publish
-   ```
-   - 预检通过后自动将 `Resources/Info.plist` 的构建号 `CFBundleVersion` 加 `1`。
-   - 生成不带 `-test` 的正式版 `.build/NoteMark.app` 并自动签名与 `--verify`。
-   - 打包 `.zip` 与 `.sha256` 到 `.build/releases/vX.Y.Z/` 并创建公开 GitHub Release。
-2. 如果只想先本地打正式包不直接发布，可用：
-   ```sh
-   zsh scripts/package.sh --release
-   ```
-   若需替换已发布的 Release 资产，可用：
-   ```sh
-   zsh scripts/package.sh --replace
-   ```
-
-## 7. 提交并推送私有源码仓
-
-正式包发布后，将代码改动、`CHANGELOG.md` 以及本次自增后的 `Resources/Info.plist` 一次性提交并推送到私有仓（无需再单独补交一次构建号 commit）：
+按改动范围补充运行以下冒烟测试。部分脚本指定 macOS 26.5 SDK，AI 流式测试使用本机 Python 3 服务。
 
 ```sh
-git status
-git add -A
-git commit -m "feat: release vX.Y.Z"
-git push origin master
+zsh scripts/test-notes-commands.sh
+zsh scripts/test-outline.sh
+zsh scripts/test-selection-anchor.sh
+zsh scripts/test-selection-text-style.sh
+zsh scripts/test-notes-document-export.sh
+zsh scripts/test-ai-config.sh
+zsh scripts/test-ai-stream.sh
 ```
 
-## 8. 发版后核对
+## 打包
 
-- 打开 GitHub Releases 页面，确认 `NoteMark-vX.Y.Z-macOS.zip`、`.sha256` 附件及更新日志完整。
-- 在本地应用内点击「检查更新」，确认版本检测与展示正常。
+先按[签名说明](SIGNING.md)准备证书。脚本使用仓库现有图标，合并 arm64 和 x86_64，签名并检查 `.build/NoteMark.app`，生成 ZIP 及同名 `.sha256`。以下命令均不会发布。
 
----
+| 命令 | 源码构建号 | 输出 |
+| --- | --- | --- |
+| `zsh scripts/package.sh` | 加一 | `.build/test-packages/` 中带 `-test`、构建号和时间戳的测试包 |
+| `zsh scripts/package.sh --release` | 加一 | `.build/releases/vX.Y.Z/NoteMark-vX.Y.Z-macOS.zip`，已存在时停止 |
+| `zsh scripts/package.sh --ci` | 保持不变 | 与正式包相同，可重复构建 |
 
-## 打包命令速查
+`--ci` 接受 `NOTEMARK_VERSION`（不带 v）与 `NOTEMARK_BUILD_NUMBER`（整数），默认取源码版本和源码构建号加一。仅将结果写入应用包。所有模式均支持 `NOTEMARK_KEYCHAIN_PATH` 和 `NOTEMARK_CODESIGN_IDENTITY`。
 
-| 命令 | 作用 | 版本号后缀 | 构建号 | 自动签名 |
-| --- | --- | --- | --- | --- |
-| `zsh scripts/package.sh` | 打本地测试包（默认） | `-test` | `+1` | 是 |
-| `zsh scripts/package.sh --release` | 仅准备正式发布包 | 无 | `+1` | 是 |
-| `zsh scripts/package.sh --publish` | 打包并发布 GitHub Release | 无 | `+1` | 是 |
-| `zsh scripts/package.sh --replace` | 重新打包并替换已有 Release 资产 | 无 | `+1` | 是 |
+## GitHub Actions 发布
+
+1. 按[签名说明](SIGNING.md)在仓库配置 `MACOS_CERT_P12_BASE64`、`MACOS_CERT_PASSWORD`、`MACOS_KEYCHAIN_PASSWORD`，可选 `MACOS_CODESIGN_IDENTITY`。限制发布标签的创建与修改权限，只发布已审查的代码。
+2. 新建 `docs/release-notes/vX.Y.Z.md`，用简短的用户语言写明本版变化。文件正文将直接作为 Release 说明，无需重复版本标题。可参考 [v0.1.5](release-notes/v0.1.5.md)。
+3. 在 [CHANGELOG.md](../CHANGELOG.md) 顶部表格插入版本、相对链接、日期、构建号和摘要。将 `Resources/Info.plist` 的 `CFBundleShortVersionString` 更新为不带 v 的版本号。用 `python3 scripts/replace-release.py --notes vX.Y.Z` 预览说明，命令中的版本号换成实际值。确认 CI 通过并在备忘录中试用测试包。
+4. 推送指向该提交的 `vX.Y.Z` 标签。[发布工作流](../.github/workflows/release.yml) 检出标签，编译前检查说明文件存在且正文非空。版本取自标签，构建号为源码构建号加工作流运行编号。工作流导入临时钥匙串，运行 `--ci`，打包结束后清理签名文件。
+5. 工作流用 `GITHUB_TOKEN`（`contents: write`）校验 SHA-256，将签名 ZIP、校验文件和说明上传到 **Draft Release**，完成后保持草稿。已公开的版本不会被覆盖，请使用新标签。
+6. 在 GitHub **Releases** 中打开草稿，核对标签、说明和两个附件。下载附件，在下载目录运行 `shasum -a 256 -c NoteMark-vX.Y.Z-macOS.zip.sha256`（替换实际版本号），确认校验通过并试装。确认无误后点击 **Publish release**。
+7. 公开后核对下载链接、应用内检查更新和安装重启结果。
+
+### 手动重跑与直接发布
+
+在 **Actions → Release → Run workflow** 选择包含新版工作流的分支，填写包含新版发版脚本和独立说明文件的已有标签。重跑会重新构建，更新同标签草稿的说明和同名附件。
+
+- 默认不勾选 `publish`，完成后按第 6 步人工核对并发布。推送标签也始终走草稿流程。
+- 勾选 `publish` 会跳过第 6 步的人工确认。请在运行前核对目标标签和说明。脚本先创建或复用草稿，在 ZIP 和校验文件上传并完成命名后，随说明更新一起公开。随后执行第 7 步。
+
+工作流仅在手动运行且勾选时设置 `NOTEMARK_PUBLISH_RELEASE=true`。脚本的 `--publish` 表示上传，只有该变量严格等于小写 `true` 时才会公开。旧标签可能包含自动公开的旧脚本，请勿从旧版工作流重跑。
+
+在仓库根目录运行 `python3 Tests/test_replace_release.py` 可离线验证草稿重跑、直接发布和失败保护。
+
+运行 `zsh scripts/release-downloads.sh` 可查看最近 100 条发布记录中非草稿版本的 ZIP 下载次数，重复下载也会计数。
+
+## GitHub Pages
+
+在仓库 **Settings → Pages → Build and deployment** 选择 **GitHub Actions**。运行 `python3 website/build.py` 可本地生成 `website/dist/`，截图取自根目录 `docs/screenshots/`，下载回退版本取自应用版本。发布前确认对应 ZIP 已上传。
+
+推送到 `main` 或 `master` 时，网站源码、截图、资源、应用版本文件或 [Pages 工作流](../.github/workflows/pages.yml) 的改动会触发构建并部署到 `/NoteMark/`。也可从 **Actions → Pages** 手动运行。只跟踪网站源码，生成目录不入库。
